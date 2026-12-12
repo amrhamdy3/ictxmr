@@ -133,6 +133,12 @@ def main() -> int:
         for f in sorted(files):
             p = os.path.join(dirpath, f)
             listing.append("%s  %s" % (sha256(p)[:16], os.path.relpath(p, stage)))
+    manifest = hashlib.sha256()
+    for line in sorted(listing):
+        manifest.update((line.split("  ", 1)[1] + " " + line.split("  ", 1)[0] + "\n").encode())
+    content_sha = manifest.hexdigest()
+    print("content sha256:", content_sha)
+
     info = {
         "app": "ICTXMR %s" % version,
         "created_by": "Amr Hamdy",
