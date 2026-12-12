@@ -21,9 +21,84 @@ import urllib.request
 import zipfile
 
 RELEASE_API = "https://api.github.com/repos/xmrig/xmrig/releases/latest"
+# The GitHub API is rate limited for anonymous callers. When it refuses, fall
+# back to this pinned official release: the archive is still checked against
+# the SHA256SUMS published in that same release, so the trust chain is unchanged.
+RELEASE_FALLBACK = {
+    "tag": "v6.27.0",
+    "assets": {
+        "xmrig-6.27.0-linux-static-x64.tar.gz": "https://github.com/xmrig/xmrig/releases/download/v6.27.0/xmrig-6.27.0-linux-static-x64.tar.gz",
+        "xmrig-6.27.0-linux-static-arm64.tar.gz": "https://github.com/xmrig/xmrig/releases/download/v6.27.0/xmrig-6.27.0-linux-static-arm64.tar.gz",
+        "xmrig-6.27.0-windows-x64.zip": "https://github.com/xmrig/xmrig/releases/download/v6.27.0/xmrig-6.27.0-windows-x64.zip",
+        "xmrig-6.27.0-windows-arm64.zip": "https://github.com/xmrig/xmrig/releases/download/v6.27.0/xmrig-6.27.0-windows-arm64.zip",
+        "xmrig-6.27.0-macos-x64.tar.gz": "https://github.com/xmrig/xmrig/releases/download/v6.27.0/xmrig-6.27.0-macos-x64.tar.gz",
+        "xmrig-6.27.0-macos-arm64.tar.gz": "https://github.com/xmrig/xmrig/releases/download/v6.27.0/xmrig-6.27.0-macos-arm64.tar.gz",
+        "SHA256SUMS": "https://github.com/xmrig/xmrig/releases/download/v6.27.0/SHA256SUMS",
+    },
+}
 RELEASE_DL = "https://github.com/xmrig/xmrig/releases/download"
 UA = "ictxmr/1.0"
 BIN_NAME = "xmrig.exe" if platform.system() == "Windows" else "xmrig"
+
+
+MAX_EXTRACT_BYTES = 200 * 1024 * 1024
+TRUSTED_DOWNLOAD_PREFIXES = (
+    "https://github.com/xmrig/xmrig/releases/download/",
+    "https://objects.githubusercontent.com/",
+)
+
+
+def _within(base: str, target: str) -> bool:
+    base = os.path.abspath(base)
+    target = os.path.abspath(target)
+    return os.path.commonpath([base, target]) == base
+
+
+def _check_member_names(names, dest: str) -> None:
+    base = os.path.abspath(dest)
+    for name in names:
+        if not name or name.startswith("/") or name.startswith("\\"):
+            raise RuntimeError("archive member with an absolute path: %r" % name)
+        if ".." in name.replace("\\", "/").split("/"):
+            raise RuntimeError("archive member escapes the target directory: %r" % name)
+        if not _within(base, os.path.join(base, name)):
+            raise RuntimeError("archive member outside the target directory: %r" % name)
+
+
+def safe_extract(archive_path: str, dest: str, name: str) -> None:
+    """Extract a .tar.gz/.zip after refusing traversal, links and oversized payloads."""
+    if name.endswith(".zip"):
+        with zipfile.ZipFile(archive_path) as zf:
+            infos = zf.infolist()
+            total = sum(i.file_size for i in infos)
+            if total > MAX_EXTRACT_BYTES:
+                raise RuntimeError("archive too large to unpack safely (%d bytes)" % total)
+            _check_member_names([i.filename for i in infos], dest)
+            for info in infos:
+                if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                    raise RuntimeError("archive contains a symlink: %r" % info.filename)
+            zf.extractall(dest)
+        return
+    with tarfile.open(archive_path) as tf:
+        members = tf.getmembers()
+        total = sum(m.size for m in members)
+        if total > MAX_EXTRACT_BYTES:
+            raise RuntimeError("archive too large to unpack safely (%d bytes)" % total)
+        _check_member_names([m.name for m in members], dest)
+        for m in members:
+            if m.issym() or m.islnk():
+                raise RuntimeError("archive contains a link: %r" % m.name)
+            if not m.isfile() and not m.isdir():
+                raise RuntimeError("archive contains a special file: %r" % m.name)
+        tf.extractall(dest)
+
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def _log(msg: str) -> None:
@@ -50,10 +125,12 @@ def _http(url: str, timeout: float = 60) -> bytes:
 
 
 def find_binary(root: str) -> str | None:
+    """Only the binary this panel installed. A binary found on PATH is not used:
+    anything earlier in PATH would otherwise run when the user presses Start."""
     local = os.path.join(root, "bin", BIN_NAME)
     if os.path.isfile(local):
         return local
-    return shutil.which("xmrig")
+    return None
 
 
 def binary_version(path: str) -> str | None:
@@ -70,9 +147,16 @@ def binary_version(path: str) -> str | None:
 def install(root: str) -> dict:
     """Download + verify + unpack the official XMRig release into <root>/bin."""
     os.makedirs(os.path.join(root, "bin"), exist_ok=True)
-    meta = json.loads(_http(RELEASE_API).decode())
-    tag = meta["tag_name"]
-    names = {a["name"]: a["browser_download_url"] for a in meta.get("assets", [])}
+    try:
+        meta = json.loads(_http(RELEASE_API).decode())
+        tag = meta["tag_name"]
+        names = {a["name"]: a["browser_download_url"] for a in meta.get("assets", [])}
+        if not names:
+            raise ValueError("release listing was empty")
+    except Exception as exc:  # noqa: BLE001 - rate limit, offline API, odd payload
+        _log("release API unavailable (%s); using pinned %s" % (exc, RELEASE_FALLBACK["tag"]))
+        tag = RELEASE_FALLBACK["tag"]
+        names = dict(RELEASE_FALLBACK["assets"])
     wanted = None
     for suffix in asset_candidates():
         for name, url in names.items():
@@ -84,6 +168,8 @@ def install(root: str) -> dict:
     if not wanted:
         raise RuntimeError("no XMRig build for %s/%s in release %s" % (platform.system(), platform.machine(), tag))
     name, url = wanted
+    if not url.startswith(TRUSTED_DOWNLOAD_PREFIXES):
+        raise RuntimeError("refusing a download URL outside the official release: %s" % url)
     _log("downloading %s" % name)
     blob = _http(url, timeout=180)
     sums_url = names.get("SHA256SUMS")
@@ -107,12 +193,7 @@ def install(root: str) -> dict:
     extract_dir = os.path.join(root, "bin", "_unpack")
     shutil.rmtree(extract_dir, ignore_errors=True)
     os.makedirs(extract_dir, exist_ok=True)
-    if name.endswith(".zip"):
-        with zipfile.ZipFile(tmp) as zf:
-            zf.extractall(extract_dir)
-    else:
-        with tarfile.open(tmp) as tf:
-            tf.extractall(extract_dir)
+    safe_extract(tmp, extract_dir, name)
     found = None
     for dirpath, _dirs, files in os.walk(extract_dir):
         if BIN_NAME in files:
@@ -128,8 +209,15 @@ def install(root: str) -> dict:
         os.remove(tmp)
     except OSError:
         pass
-    return {"path": dest, "version": binary_version(dest), "release": tag,
-            "sha256": got, "asset": name}
+    result = {"path": os.path.abspath(dest), "version": binary_version(dest), "release": tag,
+              "sha256": sha256_file(dest), "asset": name, "archive_sha256": got}
+    try:
+        manifest = os.path.join(os.path.dirname(dest), "binary.json")
+        with open(manifest, "w", encoding="utf-8") as fh:
+            json.dump(result, fh, indent=2)
+    except OSError:
+        pass
+    return result
 
 
 def free_port() -> int:
@@ -147,6 +235,7 @@ class Miner:
         self.root = root
         self.log_path = log_path
         self.pid_path = os.path.join(os.path.dirname(log_path), "miner.pid")
+        self.manifest_path = os.path.join(os.path.dirname(log_path), "binary.json")
         self.proc = None
         self.api_port = None
         self.token = None
@@ -159,12 +248,39 @@ class Miner:
     def running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
 
+    def verify_binary(self, binary: str) -> dict:
+        """The binary must be the one this panel downloaded and must be unchanged."""
+        try:
+            with open(self.manifest_path, "r", encoding="utf-8") as fh:
+                manifest = json.load(fh)
+        except (OSError, ValueError):
+            return {"ok": False, "error": {
+                "en": "This XMRig was not installed by the panel, so it is not trusted. Use Install XMRig.",
+                "ar": "الـ XMRig ده مش متسطّب من اللوحة، فمش موثوق. استخدم تسطيب XMRig."}}
+        if os.path.abspath(binary) != os.path.abspath(manifest.get("path", "")):
+            return {"ok": False, "error": {
+                "en": "The miner binary is not the one the panel installed.",
+                "ar": "ملف المعدن مش هو اللي اللوحة سطّبته."}}
+        try:
+            current = sha256_file(binary)
+        except OSError as exc:
+            return {"ok": False, "error": {"en": "Cannot read the miner binary: %s" % exc,
+                                           "ar": "مقدرتش أقرا ملف المعدن: %s" % exc}}
+        if current != manifest.get("sha256"):
+            return {"ok": False, "error": {
+                "en": "The miner binary changed after install (SHA-256 mismatch). Reinstall it from the panel.",
+                "ar": "ملف المعدن اتغيّر بعد التسطيب (SHA-256 مش مطابق). أعد التسطيب من اللوحة."}}
+        return {"ok": True, "sha256": current}
+
     def start(self, binary: str, pool_host: str, pool_port: int, tls: bool,
               wallet: str, worker: str, threads: int, donate_level: int = 1) -> dict:
         if self.running():
             return {"ok": False, "error": {"en": "Miner is already running.", "ar": "المعدن شغال بالفعل."}}
         if not wallet:
             return {"ok": False, "error": {"en": "Wallet address is empty.", "ar": "عنوان المحفظة فاضي."}}
+        check = self.verify_binary(binary)
+        if not check.get("ok"):
+            return check
         self.api_port = free_port()
         self.token = hashlib.sha256(os.urandom(32)).hexdigest()[:32]
         user = wallet + ("." + worker if worker else "")
@@ -254,6 +370,16 @@ class Miner:
         try:
             os.kill(pid, 0)
         except OSError:
+            self._clear_pid()
+            return None
+        # Only kill a process we can see is this miner, never an arbitrary pid
+        # someone wrote into the pid file.
+        try:
+            with open("/proc/%d/cmdline" % pid, "rb") as fh:
+                cmdline = fh.read().decode("utf-8", "replace")
+        except OSError:
+            cmdline = ""
+        if BIN_NAME not in cmdline:
             self._clear_pid()
             return None
         try:
