@@ -10,6 +10,8 @@ it earns less than the electricity.
 > هذا التطبيق لوحة محلية صغيرة تشغّل برنامج XMRig الحقيقي على جهازك، وتوريك بالأرقام: هل التعدين شغال فعلاً، وهو بيكسب
 > قد إيه بالظبط. زر تشغيل وزر إيقاف، وبس.
 
+**تم الإنشاء من قبل Amr Hamdy** · **Created by Amr Hamdy**
+
 ---
 
 ## العربية
@@ -23,7 +25,17 @@ it earns less than the electricity.
 - بتحسب XMR في اليوم/الأسبوع/الشهر على صعوبة الشبكة الحالية وسعر XMR الحالي، وبتقارنها بتكلفة الكهرباء.
 - لو التعدين مش مغطي الكهرباء، بتقولها بصراحة في أول الشاشة، بالأحمر، من غير ما تخبيها.
 
-### التشغيل
+### ويندوز: نسخة بورتابول (64-بت)
+في مجلد `dist` ملف `ICTXMR-1.0.0-windows-x64-portable.zip`:
+1. فك الضغط في أي مكان (مش لازم تسطّب حاجة، ومش محتاج Python على الجهاز).
+2. دبل كليك على `ICTXMR.cmd`.
+3. المتصفح هيفتح على اللوحة. حط عنوان المحفظة، دوس **تسطيب XMRig**، وبعدها **تشغيل**.
+
+الجوّه: كود التطبيق + نسخة Python الرسمية المحمولة (CPython 3.12.8 embeddable amd64) + مشغّل. XMRig مش مضموم في الملف،
+بينزّل أول مرة من الإصدار الرسمي بعد التحقق من الـ SHA-256. محتاج إنترنت أول مرة.
+ملاحظة: الملف مش موقّع بكود توقيع، فـ Windows SmartScreen ممكن يحذّر أول مرة (More info → Run anyway).
+
+### التشغيل من السورس
 ```bash
 python3 panel.py
 ```
@@ -72,7 +84,17 @@ A local Monero (XMR) mining panel, Arabic and English, wrapped around the offici
 - XMR per day / week / month at the live network difficulty and live XMR price, against the electricity cost you enter.
 - If mining does not cover electricity, the top of the window says so in plain words and in red.
 
-### Run it
+### Windows: portable 64-bit build
+`dist/ICTXMR-1.0.0-windows-x64-portable.zip`:
+1. Unzip anywhere - no installer, no admin rights, no Python on the machine.
+2. Double-click `ICTXMR.cmd`.
+3. The panel opens in your browser. Paste your address, press **Install XMRig**, then **Start**.
+
+Inside: the app sources, the official CPython 3.12.8 embeddable amd64 runtime, and the launcher. XMRig is not bundled; it is
+downloaded on first run from the official release with its SHA-256 checked. Internet is needed the first time.
+The launcher is not code-signed, so Windows SmartScreen may warn once (More info -> Run anyway).
+
+### Run from source
 ```bash
 python3 panel.py
 ```
@@ -142,6 +164,40 @@ What this app does about it:
   CPU. Compare current against the 10-minute average and peak in the same card.
 - **"Network data is stale"**: the price or difficulty source did not answer; the panel keeps the last good values and
   says how old they are.
+
+### Security: what is checked, and what is not
+
+What the app does:
+- **Miner binary trust chain.** XMRig is downloaded only from the official GitHub release. The archive's SHA-256 is checked
+  against the `SHA256SUMS` published in that same release, and the download URL must be inside that release. If GitHub's
+  API is rate limited, the build falls back to a pinned official version (v6.27.0) - the checksum check is identical.
+  Archives are unpacked by a guarded extractor that refuses absolute paths, `..` members, symlinks, hardlinks and
+  oversized payloads.
+- **Nothing runs that the panel did not install.** At install time the panel records the binary's SHA-256. At every start it
+  recomputes the hash and refuses to run if the file is missing from the record, was not installed by the panel, or has
+  changed since. A binary sitting on `PATH` is never used.
+- **Local control surface.** The panel binds `127.0.0.1` only, refuses any other bind address, requires a per-run random
+  token on every API call, rejects requests whose `Host` header is not the panel (DNS rebinding), rejects cross-origin
+  POSTs, caps request bodies at 64 KB, and sends `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`,
+  `X-Content-Type-Options: nosniff` and a strict CSP. The token is stripped from the address bar after load.
+- **Consent.** Mining never starts on its own. The first Start requires ticking a consent box; the panel records it. There is
+  no autostart, no schedule, no hidden mode, and the miner stops when the panel closes. A leftover miner from a crashed
+  session is killed at the next start, and only after the panel confirms the pid belongs to XMRig.
+- **No secrets in the release.** No wallet address, seed phrase or key is in the repository; runtime state (`data/`,
+  `bin/`) is gitignored. A regression test scans the tree and fails if any valid Monero address other than the documented
+  test vector appears.
+
+What is not covered (known limits, please read):
+- **The wallet address is visible to other users on the same machine** while mining, because XMRig receives it on its
+  command line. Use the panel on a single-user account or a machine you trust.
+- XMRig's local API token is also passed on the command line; XMRig's API runs in restricted (read-only) mode.
+- The release is **not code-signed**. Windows SmartScreen and some antivirus products will flag the launcher and the
+  downloaded miner - see the antivirus section.
+- The `SHA256SUMS` file itself is not PGP-verified; trust rests on TLS to github.com plus that file.
+- The Windows portable package bundles the official CPython embeddable runtime fetched over TLS from python.org; its
+  SHA-256 is recorded in `BUILD-INFO.txt` inside the package so you can compare it with python.org, but it is not pinned
+  in this repository.
+- No audit has been performed by a third party. These are ordinary engineering defences, not a guarantee.
 
 ### Licence and credits
 MIT for this panel (see `LICENSE`). XMRig is a separate program under GPLv3, downloaded at runtime from its own release
