@@ -21,7 +21,17 @@ jobs:
       - name: Build the portable package from these sources
         shell: pwsh
         run: |
-          python tools/build_windows_portable.py
+          python tools/build_windows_portable.py 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\build.log"
+          if ($LASTEXITCODE -ne 0) {
+            New-Item -ItemType Directory -Force ci | Out-Null
+            Copy-Item "$env:RUNNER_TEMP\build.log" ci/build-error.txt -Force
+            git config user.name "ictxmr-ci"
+            git config user.email "ci@users.noreply.github.com"
+            git add ci/build-error.txt
+            git commit -m "ci: build log from the Windows runner"
+            git push
+            exit 1
+          }
           "zip sha256: " + (Get-FileHash dist/ICTXMR-1.0.0-windows-x64-portable.zip -Algorithm SHA256).Hash.ToLower()
 
       - name: Unpack and check the embedded runtime
