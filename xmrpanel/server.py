@@ -213,6 +213,8 @@ class Panel:
                 "threads_is_auto": not cfg.get("threads"),
                 "electricity": elec,
                 "language": cfg.get("language") or "ar",
+                "consent_given": bool(cfg.get("consent_given")),
+                "creator": "Amr Hamdy",
             },
             "wallet_check": monero_addr.verify_address(wallet) if wallet else None,
             "miner": miner_state,
@@ -284,7 +286,13 @@ class Panel:
         self.store.update(allowed)
         return {"ok": True}
 
-    def start_miner(self) -> dict:
+    def start_miner(self, consent: bool = False) -> dict:
+        if not self.store.data.get("consent_given"):
+            if not consent:
+                return {"ok": False, "needs_consent": True, "error": {
+                    "en": "Mining starts only after you agree to it. Tick the box first.",
+                    "ar": "التعدين مش بيبدأ غير لما توافق. علّم على المربع الأول."}}
+            self.store.update({"consent_given": True, "consent_at": time.time()})
         cfg = self.store.data
         binary = find_binary(self.root)
         if not binary:
@@ -328,17 +336,46 @@ class Panel:
             return {"ok": False, "error": {"en": str(exc), "ar": "فشل التسطيب: %s" % exc}}
 
 
+SECURITY_HEADERS = {
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": ("default-src 'self'; img-src 'self' data:; style-src 'self'; "
+                                "script-src 'self'; connect-src 'self'; form-action 'none'; "
+                                "base-uri 'none'; frame-ancestors 'none'"),
+}
+MAX_BODY_BYTES = 64 * 1024
+
+
 class Handler(BaseHTTPRequestHandler):
     panel: Panel = None  # set by make_server
     web_dir: str = ""
+    allowed_hosts: set = set()
+    allowed_origins: set = set()
 
     def log_message(self, fmt, *args):
         pass
+
+    def _host_ok(self) -> bool:
+        """Reject requests whose Host header is not this panel: a DNS-rebinding
+        page resolves its own name to 127.0.0.1 but keeps its own Host."""
+        host = (self.headers.get("Host") or "").strip().lower()
+        return host in self.allowed_hosts
+
+    def _origin_ok(self) -> bool:
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        if not origin:
+            return True
+        return origin in self.allowed_origins
 
     def _token_ok(self, query: dict) -> bool:
         header = self.headers.get("X-Panel-Token") or ""
         return secrets.compare_digest(header, self.panel.token) or \
             secrets.compare_digest(str(query.get("token", [""])[0]), self.panel.token)
+
+    def _security_headers(self):
+        for key, value in SECURITY_HEADERS.items():
+            self.send_header(key, value)
 
     def _send_json(self, obj, status=200):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -346,6 +383,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self._security_headers()
         self.end_headers()
         self.wfile.write(body)
 
@@ -360,11 +398,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self._security_headers()
         self.end_headers()
         self.wfile.write(body)
 
-    def _read_body(self) -> dict:
-        length = int(self.headers.get("Content-Length") or 0)
+    def _read_body(self):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return None
+        if length > MAX_BODY_BYTES:
+            return None
         if not length:
             return {}
         raw = self.rfile.read(length)
@@ -374,6 +418,9 @@ class Handler(BaseHTTPRequestHandler):
             return {}
 
     def do_GET(self):  # noqa: N802
+        if not self._host_ok():
+            self.send_error(421, "Wrong host")
+            return
         parsed = urllib.parse.urlparse(self.path)
         query = urllib.parse.parse_qs(parsed.query)
         path = parsed.path
@@ -398,18 +445,29 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):  # noqa: N802
+        if not self._host_ok():
+            self.send_error(421, "Wrong host")
+            return
+        if not self._origin_ok():
+            self._send_json({"ok": False, "error": {"en": "Cross-origin request refused.",
+                                                    "ar": "طلب من أصل تاني مرفوض."}}, 403)
+            return
         parsed = urllib.parse.urlparse(self.path)
         query = urllib.parse.parse_qs(parsed.query)
         if not self._token_ok(query):
             self._send_json({"ok": False, "error": {"en": "Bad panel token.", "ar": "توكن اللوحة غلط."}}, 403)
             return
         body = self._read_body()
+        if body is None:
+            self._send_json({"ok": False, "error": {"en": "Request body too large or malformed.",
+                                                    "ar": "حجم الطلب كبير أو غير صالح."}}, 413)
+            return
         path = parsed.path
         try:
             if path == "/api/config":
                 res = self.panel.update_config(body)
             elif path == "/api/miner/start":
-                res = self.panel.start_miner()
+                res = self.panel.start_miner(consent=bool(body.get("consent")))
             elif path == "/api/miner/stop":
                 res = self.panel.stop_miner()
             elif path == "/api/install":
@@ -427,8 +485,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def make_server(panel: Panel, host: str, port: int, web_dir: str) -> ThreadingHTTPServer:
-    handler = type("BoundHandler", (Handler,), {"panel": panel, "web_dir": web_dir})
+    handler = type("BoundHandler", (Handler,), {"panel": panel, "web_dir": web_dir,
+                                                "allowed_hosts": set(), "allowed_origins": set()})
     httpd = ThreadingHTTPServer((host, port), handler)
+    # The bound port is only known after binding (port 0 means "pick one"), and
+    # the Host/Origin allow-lists must match the port actually in use.
+    bound = httpd.server_address[1]
+    handler.allowed_hosts = {"127.0.0.1:%d" % bound, "localhost:%d" % bound}
+    handler.allowed_origins = {"http://127.0.0.1:%d" % bound, "http://localhost:%d" % bound}
+    if host == "::1":
+        handler.allowed_hosts.add("[::1]:%d" % bound)
+        handler.allowed_origins.add("http://[::1]:%d" % bound)
     httpd.daemon_threads = True
     return httpd
 
