@@ -3,3 +3,4 @@ bytes: 22567862
 sha256: 2627879edf4c61b35ccbe2c02d9194cf6433a2912ab31f153aebaea092b2f6be
 runner: win25-vs2026 / Windows
 python: Python 3.12.10
+content_sha256: d96e803cfbfe8023a17c4e4bfc741ea70ca6d7735f2cd16e4a08b38c08d159c1
