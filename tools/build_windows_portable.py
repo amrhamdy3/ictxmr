@@ -136,7 +136,7 @@ def main() -> int:
     info = {
         "app": "ICTXMR %s" % version,
         "created_by": "Amr Hamdy",
-        "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "reproducible": "yes - fixed entry order and timestamps, no build clock in the archive",
         "built_on": "linux-x86_64 (packaging only; not executed on Windows here)",
         "python_runtime": {"version": PY_VERSION, "source": PY_URL, "sha256": py_sha},
         "xmrig": "not bundled; downloaded at first run from the official release, SHA-256 verified",
@@ -147,12 +147,22 @@ def main() -> int:
     out = os.path.join(args.out_dir, "ICTXMR-%s-windows-x64-portable.zip" % version)
     if os.path.exists(out):
         os.remove(out)
+    # Deterministic archive: fixed timestamps and a fixed entry order, so the same
+    # sources always produce the same bytes and the same SHA-256 anywhere it is built.
+    fixed_time = (2026, 1, 1, 0, 0, 0)
+    entries = []
+    for dirpath, dirnames, files in os.walk(stage):
+        dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+        for f in files:
+            p = os.path.join(dirpath, f)
+            entries.append((os.path.relpath(p, os.path.dirname(stage)).replace(os.sep, "/"), p))
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
-        for dirpath, dirnames, files in os.walk(stage):
-            dirnames[:] = [d for d in dirnames if d != "__pycache__"]
-            for f in files:
-                p = os.path.join(dirpath, f)
-                zf.write(p, os.path.relpath(p, os.path.dirname(stage)))
+        for arcname, p in sorted(entries):
+            info = zipfile.ZipInfo(arcname, date_time=fixed_time)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = (0o644 & 0xFFFF) << 16
+            with open(p, "rb") as fh:
+                zf.writestr(info, fh.read())
     print("wrote", out, os.path.getsize(out), "bytes")
     print(json.dumps(info, indent=2))
     return 0
