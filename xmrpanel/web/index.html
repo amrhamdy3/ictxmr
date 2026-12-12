@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ICTXMR</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo">◈</span>
+    <div>
+      <h1 data-i18n="title">لوحة تعدين مونيرو</h1>
+      <p class="sub" data-i18n="subtitle">XMRig محلي — محفظتك تفضل على جهازك</p>
+    </div>
+  </div>
+  <div class="top-right">
+    <span id="status-pill" class="pill">—</span>
+    <button id="lang-btn" class="ghost" type="button">EN</button>
+  </div>
+</header>
+
+<main>
+  <section id="verdict" class="verdict muted">
+    <div class="verdict-main"><span id="verdict-label">—</span></div>
+    <div id="verdict-detail" class="verdict-detail"></div>
+  </section>
+
+  <section class="card wallet" id="wallet-card" hidden>
+    <h2 data-i18n="walletTitle">عنوان محفظة مونيرو</h2>
+    <input id="in-wallet" type="text" autocomplete="off" spellcheck="false" dir="ltr" placeholder="4... / 8...">
+    <p class="hint" id="wallet-help">
+      <span data-i18n="walletHelp">لو معندكش عنوان مونيرو:</span>
+      <a href="https://www.getmonero.org/downloads/" target="_blank" rel="noopener">getmonero.org/downloads</a>
+    </p>
+    <p class="hint" id="wallet-msg"></p>
+  </section>
+
+  <section class="card controls">
+    <div class="big-buttons">
+      <button id="btn-start" class="primary big-btn" type="button" data-i18n="start">تشغيل التعدين</button>
+      <button id="btn-stop" class="danger big-btn" type="button" data-i18n="stop">إيقاف</button>
+    </div>
+    <p class="state-line" id="state-line"></p>
+    <p class="hint" id="setup-msg"></p>
+    <p class="hint" id="wallet-summary" hidden></p>
+  </section>
+
+  <div class="grid">
+    <article class="card">
+      <h2 data-i18n="hashrate">الهاشريت</h2>
+      <div class="big" id="hs-now">—</div>
+      <canvas id="spark" height="64"></canvas>
+      <dl class="facts">
+        <div><dt data-i18n="avg10">متوسط 10 دقايق</dt><dd id="hs-avg10">—</dd></div>
+        <div><dt data-i18n="m15">متوسط 15 دقيقة</dt><dd id="hs-15m">—</dd></div>
+        <div><dt data-i18n="peak">أعلى قيمة</dt><dd id="hs-peak">—</dd></div>
+        <div><dt data-i18n="uptime">مدة التشغيل</dt><dd id="uptime">—</dd></div>
+      </dl>
+      <p class="hint" id="hs-source"></p>
+    </article>
+
+    <article class="card">
+      <h2 data-i18n="shares">الأسهم (Shares)</h2>
+      <div class="row2">
+        <div><span class="k" data-i18n="accepted">مقبولة</span><span class="v good" id="sh-accepted">—</span></div>
+        <div><span class="k" data-i18n="rejected">مرفوضة</span><span class="v bad" id="sh-rejected">—</span></div>
+      </div>
+      <dl class="facts">
+        <div><dt data-i18n="rejectRate">نسبة الرفض</dt><dd id="sh-rejectpct">—</dd></div>
+        <div><dt data-i18n="pool">البول</dt><dd id="sh-pool">—</dd></div>
+        <div><dt data-i18n="nextShare">أول سهم متوقع</dt><dd id="sh-next">—</dd></div>
+        <div><dt data-i18n="lastSession">آخر جلسة</dt><dd id="sh-last">—</dd></div>
+      </dl>
+    </article>
+
+    <article class="card">
+      <h2 data-i18n="earnings">الأرباح المتوقعة</h2>
+      <div class="earn">
+        <div><span class="k" data-i18n="perDay">في اليوم</span><span class="v" id="xmr-day">—</span></div>
+        <div><span class="k" data-i18n="perWeek">في الأسبوع</span><span class="v" id="xmr-week">—</span></div>
+        <div><span class="k" data-i18n="perMonth">في الشهر</span><span class="v" id="xmr-month">—</span></div>
+      </div>
+      <dl class="facts">
+        <div><dt>USD / <span data-i18n="perDay2">يوم</span></dt><dd id="usd-day">—</dd></div>
+        <div><dt>EGP / <span data-i18n="perDay2">يوم</span></dt><dd id="egp-day">—</dd></div>
+        <div><dt data-i18n="daysPerBlock">بلوك واحد كل</dt><dd id="days-block">—</dd></div>
+      </dl>
+      <p class="hint" id="earn-source"></p>
+    </article>
+  </div>
+
+  <details class="card advanced">
+    <summary data-i18n="advanced">إعدادات متقدمة</summary>
+
+    <h3 data-i18n="setup">البول والمحفظة</h3>
+    <div class="setup">
+      <label><span data-i18n="preset">البول</span>
+        <select id="in-preset"></select></label>
+      <label><span data-i18n="host">عنوان البول</span>
+        <input id="in-host" type="text" autocomplete="off" spellcheck="false" dir="ltr"></label>
+      <label><span data-i18n="port">البورت</span>
+        <input id="in-port" type="number" min="1" max="65535" inputmode="numeric"></label>
+      <label class="check"><input id="in-tls" type="checkbox"><span data-i18n="tls">TLS</span></label>
+      <label class="span2"><span data-i18n="wallet">عنوان محفظة مونيرو</span>
+        <input id="in-wallet2" type="text" autocomplete="off" spellcheck="false" dir="ltr" placeholder="4... / 8..."></label>
+      <label><span data-i18n="worker">اسم الجهاز (اختياري)</span>
+        <input id="in-worker" type="text" autocomplete="off" spellcheck="false" dir="ltr"></label>
+      <label><span data-i18n="threads">عدد الثريدات</span>
+        <input id="in-threads" type="number" min="1" step="1" inputmode="numeric"></label>
+      <label class="check"><input id="in-auto" type="checkbox"><span data-i18n="auto">تلقائي (الموصى به)</span></label>
+    </div>
+    <p class="hint" id="rec-text"></p>
+
+    <h3 data-i18n="cost">الكهرباء</h3>
+    <div class="form">
+      <label><span data-i18n="watts">استهلاك الجهاز (واط)</span>
+        <input id="in-watts" type="number" min="0" max="5000" step="5" inputmode="decimal"></label>
+      <label><span data-i18n="kwhPrice">سعر الكيلوواط/ساعة</span>
+        <input id="in-price" type="number" min="0" step="0.01" inputmode="decimal"></label>
+      <label><span data-i18n="currency">العملة</span>
+        <select id="in-currency"><option value="EGP">EGP</option><option value="USD">USD</option></select></label>
+    </div>
+    <dl class="facts">
+      <div><dt data-i18n="costPerDay">تكلفة الكهرباء / يوم</dt><dd id="cost-day">—</dd></div>
+      <div><dt data-i18n="revenuePerDay">قيمة التعدين / يوم</dt><dd id="rev-day">—</dd></div>
+      <div><dt data-i18n="netPerDay">الصافي / يوم</dt><dd id="net-day">—</dd></div>
+      <div><dt data-i18n="breakEven">هاشريت التعادل</dt><dd id="breakeven">—</dd></div>
+    </dl>
+    <p class="hint" id="cost-hint"></p>
+
+    <h3 data-i18n="machine">الجهاز والشبكة</h3>
+    <dl class="facts">
+      <div><dt data-i18n="model">المعالج</dt><dd id="cpu-model">—</dd></div>
+      <div><dt data-i18n="cores">الأنوية</dt><dd id="cpu-cores">—</dd></div>
+      <div><dt>L3</dt><dd id="cpu-l3">—</dd></div>
+      <div><dt>XMRig</dt><dd id="xmrig-ver">—</dd></div>
+      <div><dt data-i18n="difficulty">صعوبة الشبكة</dt><dd id="net-diff">—</dd></div>
+      <div><dt data-i18n="netHash">هاشريت الشبكة</dt><dd id="net-hash">—</dd></div>
+      <div><dt data-i18n="reward">مكافأة البلوك</dt><dd id="net-reward">—</dd></div>
+      <div><dt data-i18n="price">سعر XMR</dt><dd id="net-price">—</dd></div>
+      <div><dt data-i18n="updated">آخر تحديث</dt><dd id="net-age">—</dd></div>
+    </dl>
+    <p class="hint" id="net-source"></p>
+
+    <div class="buttons">
+      <button id="btn-save" type="button" data-i18n="save">حفظ</button>
+      <button id="btn-install" type="button" class="ghost" data-i18n="install">تسطيب XMRig</button>
+      <button id="btn-refresh" type="button" class="ghost small" data-i18n="refresh">تحديث</button>
+    </div>
+
+    <h3 data-i18n="log">سجل XMRig</h3>
+    <pre id="log" class="log"></pre>
+    <p class="hint" data-i18n="privacy">محفظتك مش بتطلع من الجهاز. اللوحة بتشتغل على 127.0.0.1 بس، والتعدين بيروح للبول اللي انت مختاره.</p>
+    <p class="hint" data-i18n="disclaimer">الأرقام تقديرية على المدى الطويل؛ على هاشريت صغير ممكن تعدي أيام من غير سهم مقبول، وده طبيعي.</p>
+  </details>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
