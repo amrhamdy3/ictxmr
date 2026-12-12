@@ -1,0 +1,149 @@
+# ICTXMR
+
+[github.com/amrhamdy3/ictxmr](https://github.com/amrhamdy3/ictxmr)
+
+A two-button Monero miner for normal computers: paste your wallet once, press **Start**, press **Stop**.
+ICTXMR is a small local panel that runs the real [XMRig](https://github.com/xmrig/xmrig) miner on your own machine and
+shows you, in plain numbers, whether it is working and what it actually earns - including when the honest answer is that
+it earns less than the electricity.
+
+> هذا التطبيق لوحة محلية صغيرة تشغّل برنامج XMRig الحقيقي على جهازك، وتوريك بالأرقام: هل التعدين شغال فعلاً، وهو بيكسب
+> قد إيه بالظبط. زر تشغيل وزر إيقاف، وبس.
+
+---
+
+## العربية
+
+### إيه ده؟
+لوحة تعدين مونيرو (XMR) محلية، بواجهة عربية وإنجليزية، بتلف حوالين XMRig الرسمي:
+
+- بتشغّل وتوقف التعدين بزر واحد.
+- بتقيس هاشريت جهازك الحقيقي من XMRig نفسه (مش تقدير).
+- بتوريك الأسهم المقبولة والمرفوضة من البول، ولسه مستني أول سهم قد إيه.
+- بتحسب XMR في اليوم/الأسبوع/الشهر على صعوبة الشبكة الحالية وسعر XMR الحالي، وبتقارنها بتكلفة الكهرباء.
+- لو التعدين مش مغطي الكهرباء، بتقولها بصراحة في أول الشاشة، بالأحمر، من غير ما تخبيها.
+
+### التشغيل
+```bash
+python3 panel.py
+```
+هيطبع لك لينك زي `http://127.0.0.1:8787/?token=...` ويفتح المتصفح. اللوحة بتشتغل على جهازك بس (127.0.0.1)، والتوكن في
+اللينك بيمنع أي موقع تاني من إنه يتحكم في المعدن.
+
+محتاج: Python 3.8+ (مفيش أي مكتبات خارجية)، وإنترنت لتحميل XMRig ولقراءة بيانات الشبكة والسعر.
+
+أول مرة: دوس **تسطيب XMRig** — بينزّل النسخة الرسمية من GitHub ويتأكد من الـ SHA-256 بتاعها قبل ما يفكها.
+
+### محتاج عنوان مونيرو
+مونيرو مش بتاخد عنوان Ethereum (اللي بيبدأ بـ 0x). العنوان لازم يبدأ بـ 4 (أو 8 لو عنوان فرعي). لو معندكش:
+[getmonero.org/downloads](https://www.getmonero.org/downloads/) — المحفظة الرسمية (GUI/CLI)، أو Cake Wallet على الموبايل.
+العنوان بيفضل على جهازك: بيتكتب في ملف إعدادات محلي، وبيتبعت للبول اللي انت مختاره بس، ومش بيتبعت لأي حد تاني.
+
+### الإعدادات المتقدمة (اختيارية)
+البول، البورت، TLS، عدد الثريدات، اسم الجهاز، استهلاك الواط، سعر الكيلوواط/ساعة، نسخة XMRig، وسجل XMRig — كلها مخفية
+تحت "إعدادات متقدمة". الافتراضيات مضبوطة: بول معروف بدون تسجيل، عدد ثريدات محسوب من كاش L3، وسايبين نواة فاضية
+للنظام من 4 أنوية وطالع.
+
+### الأرقام الحقيقية (مهم)
+التعدين بالمعالج على مونيرو **مش مربح** لمعظم الناس، والتطبيق بيقولك كده على طول بدل ما يجمّل الصورة.
+قياس فعلي على جهاز افتراضي (1 vCPU Xeon 8375C، 54 ميجا L3، من غير huge pages) في 2026-12-12:
+
+| | |
+|---|---|
+| الهاشريت المقاس | 43–45 H/s (أعلى 46.4) |
+| XMR في اليوم | ~2.3e-6 XMR |
+| قيمة التعدين في اليوم | ~0.001 دولار (~0.05 جنيه) |
+| كهرباء (60 واط × 2.50 جنيه/ك.و.س) | ~3.6 جنيه في اليوم |
+| الصافي | **خسارة ~3.5 جنيه في اليوم** |
+| الهاشريت المطلوب للتعادل | ~2,550 H/s |
+
+جهاز مكتبي حديث بيوصل عادة 500–2000 H/s، وده برضه غالباً أقل من تكلفة الكهرباء. التطبيق مش بيحاول يقنعك بالعكس.
+
+---
+
+## English
+
+### What it is
+A local Monero (XMR) mining panel, Arabic and English, wrapped around the official XMRig miner:
+
+- One button to start, one to stop.
+- Hashrate measured from XMRig itself, live: current, 10-minute average, 15-minute average, peak, sparkline.
+- Accepted and rejected shares from the pool, plus how long the next share should take at your hashrate and pool difficulty.
+- XMR per day / week / month at the live network difficulty and live XMR price, against the electricity cost you enter.
+- If mining does not cover electricity, the top of the window says so in plain words and in red.
+
+### Run it
+```bash
+python3 panel.py
+```
+It prints a link like `http://127.0.0.1:8787/?token=...` and opens your browser. The panel listens on 127.0.0.1 only, and
+the token in the link stops any other web page from driving your miner.
+
+Needs Python 3.8+ (no third-party packages) and internet for the XMRig download and for network/price data.
+
+First time: press **Install XMRig**. It downloads the official release from GitHub and checks its SHA-256 against the
+release's own SHA256SUMS before unpacking.
+
+### You need a Monero address
+Monero does not accept an Ethereum address (0x...). A Monero address starts with 4 (or 8 for a subaddress). If you do not
+have one: [getmonero.org/downloads](https://www.getmonero.org/downloads/) for the official wallet (GUI/CLI), or Cake Wallet
+on mobile. Your address stays on your machine: it is written to a local settings file, sent to the pool you chose, and
+nowhere else. There is no telemetry and no hardcoded wallet in this repository.
+
+### Advanced settings (optional)
+Pool, port, TLS, thread count, worker name, watts, price per kWh, XMRig version, XMRig log. Defaults are sensible: a
+well-known pool with no registration, threads computed from L3 cache, and one core left free for the system on machines
+with 4 or more cores.
+
+### What it actually earns
+CPU mining Monero is **not profitable** for most people, and the app says so instead of hiding it. Measured on a test VM
+(1 vCPU Xeon 8375C, 54 MiB L3, no huge pages) on 2026-12-12:
+
+| | |
+|---|---|
+| Measured hashrate | 43–45 H/s (peak 46.4) |
+| Accepted shares | 2 in 309 seconds, 0 rejected |
+| XMR per day | ~3.1e-6 XMR |
+| Mining value per day | ~$0.001 (~0.05 EGP) |
+| Electricity (60 W at 2.50 EGP/kWh) | ~3.6 EGP per day |
+| Net | **~3.5 EGP loss per day** |
+| Break-even hashrate | ~2,550 H/s |
+
+A modern desktop CPU does roughly 500–2000 H/s and still usually loses money at household electricity prices. The panel
+does not pretend otherwise.
+
+### Why your antivirus will complain
+Miners are the most abused software on the planet: most "free download" miners are installed on machines that do not
+belong to the person running them, so antivirus vendors classify miner binaries as riskware/coinminers, and they often
+keep that verdict even when the file is clean. XMRig itself is open source (GPLv3) and its own issue tracker has this
+complaint from 2017 onward (xmrig/xmrig#85), and vendors such as Bitdefender say outright that the detection will stay.
+
+What this app does about it:
+- It never ships or hides a miner. XMRig is downloaded from the official GitHub release and the SHA-256 is verified
+  against `SHA256SUMS` from the same release before it is used.
+- The binary sits in plain sight in `bin/`, and the panel tells you the version it is running.
+- If Windows Defender or another product quarantines it, add an exclusion for this folder (Windows Security > Virus &
+  threat protection > Manage settings > Exclusions), or allow the file when it is flagged. Only do that for a folder you
+  control and a binary you verified.
+- The app itself is plain Python you can read: `xmrpanel/*.py`.
+
+### Safety defaults
+- Threads = min(physical cores, L3 MiB / 2) minus one core on machines with 4+ cores. RandomX is bound by L3 cache, and
+  hyperthreads do not help.
+- The miner is stopped when you close the panel, and a leftover miner from a crashed session is killed on the next start
+  (pid file in `data/`).
+- The panel refuses to bind anything other than localhost.
+
+### Troubleshooting
+- **No shares for a long time**: normal at low hashrate. The shares card shows the expected time per share from your
+  pool's difficulty; a 50 H/s machine on a pool with difficulty 10000 waits about 3-4 minutes per share, and blocks are
+  far rarer.
+- **Hashrate lower than expected**: no huge pages, a virtual machine, thermal throttling, or another program using the
+  CPU. Compare current against the 10-minute average and peak in the same card.
+- **"Network data is stale"**: the price or difficulty source did not answer; the panel keeps the last good values and
+  says how old they are.
+
+### Licence and credits
+MIT for this panel (see `LICENSE`). XMRig is a separate program under GPLv3, downloaded at runtime from its own release
+page; this repository does not redistribute it. Monero network data comes from public Monero daemon RPC nodes and
+xmrchain.net, prices from CoinGecko with Kraken as a fallback.
