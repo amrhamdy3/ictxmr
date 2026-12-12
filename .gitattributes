@@ -1,0 +1,5 @@
+# Keep the working tree byte-identical on every platform, so the portable
+# package built on Windows matches the one built anywhere else.
+* text=auto eol=lf
+*.png binary
+*.zip binary
