@@ -91,6 +91,7 @@ def main() -> int:
     print("  CPU: %s  (%d cores, %.1f MiB L3)" % (panel.cpu.model, panel.cpu.physical_cores,
                                                   panel.cpu.l3_bytes / (1024 * 1024)))
     print("  Recommended threads: %d" % panel.recommend["threads"])
+    print("  Created by Amr Hamdy")
     print("  XMRig: %s" % (("%s (v%s)" % (binary, binary_version(binary))) if binary else "not installed - use the Install button in the panel"))
     print("")
     print("  Open: %s" % url)
