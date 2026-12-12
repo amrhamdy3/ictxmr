@@ -1,0 +1,85 @@
+name: windows-smoke
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build the portable package from these sources
+        shell: pwsh
+        run: |
+          python tools/build_windows_portable.py
+          "zip sha256: " + (Get-FileHash dist/ICTXMR-1.0.0-windows-x64-portable.zip -Algorithm SHA256).Hash.ToLower()
+
+      - name: Unpack and check the embedded runtime
+        shell: pwsh
+        run: |
+          Expand-Archive dist/ICTXMR-1.0.0-windows-x64-portable.zip -DestinationPath "$env:RUNNER_TEMP\pkg" -Force
+          $dir = "$env:RUNNER_TEMP\pkg\ICTXMR"
+          "files: " + ((Get-ChildItem $dir -Recurse -File | Measure-Object).Count)
+          & "$dir\runtime\python.exe" --version
+          & "$dir\runtime\python.exe" "$dir\panel.py" --version
+          & "$dir\runtime\python.exe" "$dir\panel.py" --check
+
+      - name: Start the panel, read the idle UI, shut it down (no mining, no XMRig)
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\pkg\ICTXMR"
+          $log = "$env:RUNNER_TEMP\panel.log"
+          $err = "$env:RUNNER_TEMP\panel.err"
+          $p = Start-Process -FilePath "$dir\runtime\python.exe" `
+               -ArgumentList @("-u", "$dir\panel.py", "--no-browser", "--port", "8787") `
+               -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+          Start-Sleep -Seconds 10
+          $page = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:8787/" -TimeoutSec 20
+          "page status: $($page.StatusCode)"
+          "page has ICTXMR: $([bool]($page.Content -match 'ICTXMR'))"
+          "page has consent text: $([bool]($page.Content -match 'أوافق'))"
+          "page has creator credit: $([bool]($page.Content -match 'Amr Hamdy'))"
+          $tok = ([regex]::Match((Get-Content $log -Raw), 'token=([A-Za-z0-9_\-]+)')).Groups[1].Value
+          "token length: $($tok.Length)"
+          $state = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:8787/api/state?token=$tok" -TimeoutSec 20).Content | ConvertFrom-Json
+          "state ok: $($state.ok)"
+          "cpu: $($state.cpu.model)"
+          "threads recommended: $($state.recommend.threads)"
+          "consent_given: $($state.config.consent_given)"
+          "creator: $($state.config.creator)"
+          "miner state: $($state.miner.state)"
+          "xmrig installed: $($state.binary.found)"
+          $edge = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+          & $edge --headless=new --disable-gpu --hide-scrollbars --window-size=1400,2300 `
+                  --virtual-time-budget=8000 "--screenshot=$env:RUNNER_TEMP\ui.png" `
+                  "http://127.0.0.1:8787/?token=$tok" 2>$null
+          "screenshot bytes: $((Get-Item $env:RUNNER_TEMP\ui.png).Length)"
+          Stop-Process -Id $p.Id -Force
+          Start-Sleep -Seconds 3
+          "panel exited: $($p.HasExited)"
+          "xmrig processes: $((Get-Process xmrig -ErrorAction SilentlyContinue | Measure-Object).Count)"
+          New-Item -ItemType Directory -Force ci | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\ui.png" "ci/windows-ui.png" -Force
+
+      - name: Commit the Windows screenshot
+        shell: pwsh
+        run: |
+          git config user.name "ictxmr-ci"
+          git config user.email "ci@users.noreply.github.com"
+          git add ci/windows-ui.png
+          if (git status --porcelain) {
+            git commit -m "ci: UI screenshot from the Windows x64 runner"
+            git push
+          } else {
+            "no change"
+          }
