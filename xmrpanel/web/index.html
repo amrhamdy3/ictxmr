@@ -38,6 +38,10 @@
   </section>
 
   <section class="card controls">
+    <label class="check consent" id="consent-row" hidden>
+      <input id="in-consent" type="checkbox">
+      <span data-i18n="consentText">أوافق على تشغيل التعدين على جهازي، وده هيستهلك كهرباء ويولّد حرارة.</span>
+    </label>
     <div class="big-buttons">
       <button id="btn-start" class="primary big-btn" type="button" data-i18n="start">تشغيل التعدين</button>
       <button id="btn-stop" class="danger big-btn" type="button" data-i18n="stop">إيقاف</button>
@@ -155,7 +159,8 @@
     <p class="hint" data-i18n="privacy">محفظتك مش بتطلع من الجهاز. اللوحة بتشتغل على 127.0.0.1 بس، والتعدين بيروح للبول اللي انت مختاره.</p>
     <p class="hint" data-i18n="disclaimer">الأرقام تقديرية على المدى الطويل؛ على هاشريت صغير ممكن تعدي أيام من غير سهم مقبول، وده طبيعي.</p>
   </details>
+  <p class="credit" data-i18n="credit">تم الإنشاء من قبل Amr Hamdy</p>
 </main>
 <script src="/static/app.js"></script>
 </body>
-</html>
+        </html>
