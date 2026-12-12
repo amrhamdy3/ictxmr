@@ -32,7 +32,17 @@ jobs:
             git push
             exit 1
           }
-          "zip sha256: " + (Get-FileHash dist/ICTXMR-1.0.0-windows-x64-portable.zip -Algorithm SHA256).Hash.ToLower()
+          $zipHash = (Get-FileHash dist/ICTXMR-1.0.0-windows-x64-portable.zip -Algorithm SHA256).Hash.ToLower()
+          $zipBytes = (Get-Item dist/ICTXMR-1.0.0-windows-x64-portable.zip).Length
+          "zip sha256: $zipHash"
+          New-Item -ItemType Directory -Force ci | Out-Null
+          @(
+            "artifact: ICTXMR-1.0.0-windows-x64-portable.zip"
+            "bytes: $zipBytes"
+            "sha256: $zipHash"
+            "runner: $env:ImageOS / $env:RUNNER_OS"
+            "python: $(python --version)"
+          ) | Out-File -FilePath ci/windows-build.txt -Encoding utf8
 
       - name: Unpack and check the embedded runtime
         shell: pwsh
@@ -97,7 +107,7 @@ jobs:
         run: |
           git config user.name "ictxmr-ci"
           git config user.email "ci@users.noreply.github.com"
-          git add ci/windows-ui.png 2>$null
+          git add ci/windows-ui.png ci/windows-build.txt 2>$null
           if (git status --porcelain) {
             git commit -m "ci: UI screenshot from the Windows x64 runner"
             git push
