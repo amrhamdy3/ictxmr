@@ -158,11 +158,11 @@ def main() -> int:
             entries.append((os.path.relpath(p, os.path.dirname(stage)).replace(os.sep, "/"), p))
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
         for arcname, p in sorted(entries):
-            info = zipfile.ZipInfo(arcname, date_time=fixed_time)
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = (0o644 & 0xFFFF) << 16
+            zinfo = zipfile.ZipInfo(arcname, date_time=fixed_time)
+            zinfo.compress_type = zipfile.ZIP_DEFLATED
+            zinfo.external_attr = (0o644 & 0xFFFF) << 16
             with open(p, "rb") as fh:
-                zf.writestr(info, fh.read())
+                zf.writestr(zinfo, fh.read())
     print("wrote", out, os.path.getsize(out), "bytes")
     print(json.dumps(info, indent=2))
     return 0
