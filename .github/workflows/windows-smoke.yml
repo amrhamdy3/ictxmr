@@ -70,23 +70,34 @@ jobs:
           "miner state: $($state.miner.state)"
           "xmrig installed: $($state.binary.found)"
           $edge = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-          & $edge --headless=new --disable-gpu --hide-scrollbars --window-size=1400,2300 `
-                  --virtual-time-budget=8000 "--screenshot=$env:RUNNER_TEMP\ui.png" `
-                  "http://127.0.0.1:8787/?token=$tok" 2>$null
-          "screenshot bytes: $((Get-Item $env:RUNNER_TEMP\ui.png).Length)"
+          if (-not (Test-Path $edge)) { $edge = "C:\Program Files\Microsoft\Edge\Application\msedge.exe" }
+          "edge present: $(Test-Path $edge)"
+          if (Test-Path $edge) {
+            & $edge --headless=new --disable-gpu --no-first-run --no-default-browser-check `
+                    --user-data-dir="$env:RUNNER_TEMP\edge" --hide-scrollbars `
+                    --window-size=1400,2300 --virtual-time-budget=9000 `
+                    "--screenshot=$env:RUNNER_TEMP\ui.png" `
+                    "http://127.0.0.1:8787/?token=$tok" 2>&1 | Select-Object -Last 3
+            Start-Sleep -Seconds 2
+          }
+          $shot = Test-Path "$env:RUNNER_TEMP\ui.png"
+          "screenshot written: $shot"
+          if ($shot) { "screenshot bytes: $((Get-Item $env:RUNNER_TEMP\ui.png).Length)" }
           Stop-Process -Id $p.Id -Force
           Start-Sleep -Seconds 3
           "panel exited: $($p.HasExited)"
           "xmrig processes: $((Get-Process xmrig -ErrorAction SilentlyContinue | Measure-Object).Count)"
-          New-Item -ItemType Directory -Force ci | Out-Null
-          Copy-Item "$env:RUNNER_TEMP\ui.png" "ci/windows-ui.png" -Force
+          if ($shot) {
+            New-Item -ItemType Directory -Force ci | Out-Null
+            Copy-Item "$env:RUNNER_TEMP\ui.png" "ci/windows-ui.png" -Force
+          }
 
       - name: Commit the Windows screenshot
         shell: pwsh
         run: |
           git config user.name "ictxmr-ci"
           git config user.email "ci@users.noreply.github.com"
-          git add ci/windows-ui.png
+          git add ci/windows-ui.png 2>$null
           if (git status --porcelain) {
             git commit -m "ci: UI screenshot from the Windows x64 runner"
             git push
