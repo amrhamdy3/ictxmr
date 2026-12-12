@@ -51,6 +51,9 @@
       workingOk: 'شغال وبيسلم أسهم مقبولة للبول.',
       notRunning: 'المعدن متوقف.',
       nextShareNA: '—', lastSessionFmt: '{n} سهم مقبول',
+      consentText: 'أوافق على تشغيل التعدين على جهازي، وده هيستهلك كهرباء ويولّد حرارة.',
+      consentFirst: 'قبل أول تشغيل: علّم على مربع الموافقة فوق.',
+      credit: 'تم الإنشاء من قبل Amr Hamdy',
       xmrUnit: 'XMR', days: 'يوم', hours: 'ساعة', minutes: 'دقيقة', years: 'سنة', seconds: 'ثانية'
     },
     en: {
@@ -100,6 +103,9 @@
       workingOk: 'Running and delivering accepted shares to the pool.',
       notRunning: 'Miner is stopped.',
       nextShareNA: '—', lastSessionFmt: '{n} accepted',
+      consentText: 'I agree to start mining on this machine; it will use electricity and produce heat.',
+      consentFirst: 'Before the first start: tick the consent box above.',
+      credit: 'Created by Amr Hamdy',
       xmrUnit: 'XMR', days: 'days', hours: 'h', minutes: 'min', years: 'years', seconds: 's'
     }
   };
@@ -203,6 +209,8 @@
     pill.className = 'pill ' + st;
     pill.textContent = t('status' + st.charAt(0).toUpperCase() + st.slice(1));
 
+    var consentRow = $('consent-row');
+    if (consentRow) { consentRow.hidden = !!cfg.consent_given; }
     var walletSet = !!cfg.wallet_set;
     $('wallet-card').hidden = walletSet;
     var summary = $('wallet-summary');
@@ -315,7 +323,9 @@
   function updateButtons() {
     var s = state; if (!s) { return; }
     var running = s.miner && (s.miner.state === 'running' || s.miner.state === 'starting');
-    $('btn-start').disabled = busy || running || !(s.binary && s.binary.found);
+    var needsConsent = !(s.config && s.config.consent_given);
+    var consentOk = !needsConsent || ($('in-consent') && $('in-consent').checked);
+    $('btn-start').disabled = busy || running || !(s.binary && s.binary.found) || !consentOk;
     $('btn-stop').disabled = busy || !running;
   }
 
@@ -418,10 +428,13 @@
       if (!walletValue() && !(state && state.config && state.config.wallet_set)) {
         setMsg(t('needWallet'), 'err'); return;
       }
+      if (state && state.config && !state.config.consent_given && !$('in-consent').checked) {
+        setMsg(t('consentFirst'), 'err'); return;
+      }
       withBusy(function () {
         return api('/api/config', collectConfig()).then(function (res) {
           if (res && res.ok === false) { return res; }
-          return api('/api/miner/start', {});
+          return api('/api/miner/start', { consent: true });
         });
       }, t('starting')).then(function (res) { if (res && res.ok) { setMsg(t('started'), 'ok'); } });
     });
@@ -461,6 +474,10 @@
   var origRender = render;
   render = function (s) { buildPresets(s); origRender(s); };
 
+  if (location.search) {
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
+  }
+  $('in-consent').addEventListener('change', updateButtons);
   applyLang();
   bind();
   poll();
