@@ -235,7 +235,8 @@ class Miner:
         self.root = root
         self.log_path = log_path
         self.pid_path = os.path.join(os.path.dirname(log_path), "miner.pid")
-        self.manifest_path = os.path.join(os.path.dirname(log_path), "binary.json")
+        # install() writes the manifest next to the binary; read it from there.
+        self.manifest_path = os.path.join(root, "bin", "binary.json")
         self.proc = None
         self.api_port = None
         self.token = None
