@@ -162,14 +162,10 @@ def main() -> int:
         for f in files:
             p = os.path.join(dirpath, f)
             entries.append((os.path.relpath(p, os.path.dirname(stage)).replace(os.sep, "/"), p))
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as zf:
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
         for arcname, p in sorted(entries):
             zinfo = zipfile.ZipInfo(arcname, date_time=fixed_time)
-            # Stored, not deflated: deflate output differs between zlib builds,
-            # which would make the same sources produce different bytes on
-            # different machines. Stored keeps the package byte-identical
-            # everywhere, so the archive that CI tests is the archive shipped.
-            zinfo.compress_type = zipfile.ZIP_STORED
+            zinfo.compress_type = zipfile.ZIP_DEFLATED
             zinfo.external_attr = (0o644 & 0xFFFF) << 16
             with open(p, "rb") as fh:
                 zf.writestr(zinfo, fh.read())
