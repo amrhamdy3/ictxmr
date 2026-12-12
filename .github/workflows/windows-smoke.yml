@@ -50,9 +50,29 @@ jobs:
           Expand-Archive dist/ICTXMR-1.0.0-windows-x64-portable.zip -DestinationPath "$env:RUNNER_TEMP\pkg" -Force
           $dir = "$env:RUNNER_TEMP\pkg\ICTXMR"
           "files: " + ((Get-ChildItem $dir -Recurse -File | Measure-Object).Count)
+          "manifest-path fix present: " + ((Select-String -Path "$dir\xmrpanel\xmrig.py" -Pattern 'os.path.join\(root, "bin", "binary.json"\)' -Quiet) -eq $true)
           & "$dir\runtime\python.exe" --version
           & "$dir\runtime\python.exe" "$dir\panel.py" --version
           & "$dir\runtime\python.exe" "$dir\panel.py" --check
+
+      - name: Invoke the real ICTXMR.cmd launcher
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\pkg\ICTXMR"
+          "launcher exists: $(Test-Path "$dir\ICTXMR.cmd")"
+          $proc = Start-Process -FilePath "cmd.exe" `
+                  -ArgumentList @("/c", "$dir\ICTXMR.cmd", "--no-browser", "--port", "8788") `
+                  -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 12
+          try {
+            $r = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:8788/" -TimeoutSec 20
+            "launcher page status: $($r.StatusCode)"
+            "launcher page has ICTXMR: $([bool]($r.Content -match 'ICTXMR'))"
+          } catch { "launcher page failed: $($_.Exception.Message)" }
+          Get-Process python -ErrorAction SilentlyContinue | Stop-Process -Force
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          "python processes left: $((Get-Process python -ErrorAction SilentlyContinue | Measure-Object).Count)"
 
       - name: Start the panel, read the idle UI, shut it down (no mining, no XMRig)
         shell: pwsh
@@ -102,14 +122,21 @@ jobs:
             Copy-Item "$env:RUNNER_TEMP\ui.png" "ci/windows-ui.png" -Force
           }
 
-      - name: Commit the Windows screenshot
+      - name: Upload the exact tested package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ICTXMR-1.0.0-windows-x64-portable
+          path: dist/ICTXMR-1.0.0-windows-x64-portable.zip
+          if-no-files-found: error
+
+      - name: Commit the Windows screenshot and build info
         shell: pwsh
         run: |
           git config user.name "ictxmr-ci"
           git config user.email "ci@users.noreply.github.com"
           git add ci/windows-ui.png ci/windows-build.txt 2>$null
           if (git status --porcelain) {
-            git commit -m "ci: UI screenshot from the Windows x64 runner"
+            git commit -m "ci: Windows smoke results (screenshot and package hash)"
             git push
           } else {
             "no change"
