@@ -26,7 +26,12 @@ it earns less than the electricity.
 - لو التعدين مش مغطي الكهرباء، بتقولها بصراحة في أول الشاشة، بالأحمر، من غير ما تخبيها.
 
 ### ويندوز: نسخة بورتابول (64-بت)
-في مجلد `dist` ملف `ICTXMR-1.0.0-windows-x64-portable.zip`:
+الملف موجود في الريبو نفسه — مش GitHub Release — في `ci/ICTXMR-tested.zip`: 11,144,921 بايت،
+والـ SHA-256 بتاعه `e0bee2490d6055ef8a144c757d1cc57e3a830e143bb9ca8651ef743e559197b1`:
+<https://github.com/amrhamdy3/ictxmr/raw/3ffcda5c50b03277f744f4d9dc3a51c046c4fd0f/ci/ICTXMR-tested.zip>
+
+اللينك مثبّت على الكوميت `3ffcda5`، فلو الـ CI بنى ملف تاني في `ci/` بعد كده، اللينك ده مش هيتغيّر. الملف اتجرب على
+ويندوز x64 إنه بيفتح ويقفل من غير أخطاء — ده اختبار فتح/قفل بس، والتعدين نفسه ما اتجربش في الاختبار ده.
 1. فك الضغط في أي مكان (مش لازم تسطّب حاجة، ومش محتاج Python على الجهاز).
 2. دبل كليك على `ICTXMR.cmd`.
 3. المتصفح هيفتح على اللوحة. حط عنوان المحفظة، دوس **تسطيب XMRig**، وبعدها **تشغيل**.
@@ -85,7 +90,12 @@ A local Monero (XMR) mining panel, Arabic and English, wrapped around the offici
 - If mining does not cover electricity, the top of the window says so in plain words and in red.
 
 ### Windows: portable 64-bit build
-`dist/ICTXMR-1.0.0-windows-x64-portable.zip`:
+The package is in this repository, not on a GitHub Release: `ci/ICTXMR-tested.zip`, 11,144,921 bytes,
+SHA-256 `e0bee2490d6055ef8a144c757d1cc57e3a830e143bb9ca8651ef743e559197b1`:
+<https://github.com/amrhamdy3/ictxmr/raw/3ffcda5c50b03277f744f4d9dc3a51c046c4fd0f/ci/ICTXMR-tested.zip>
+
+The link is pinned to commit `3ffcda5`, so a later CI build dropped into `ci/` cannot silently replace what you
+download. It was tested on Windows x64 to launch and exit cleanly; that is a launch/exit smoke, not a mining test.
 1. Unzip anywhere - no installer, no admin rights, no Python on the machine.
 2. Double-click `ICTXMR.cmd`.
 3. The panel opens in your browser. Paste your address, press **Install XMRig**, then **Start**.
@@ -144,9 +154,9 @@ What this app does about it:
 - It never ships or hides a miner. XMRig is downloaded from the official GitHub release and the SHA-256 is verified
   against `SHA256SUMS` from the same release before it is used.
 - The binary sits in plain sight in `bin/`, and the panel tells you the version it is running.
-- If Windows Defender or another product quarantines it, add an exclusion for this folder (Windows Security > Virus &
-  threat protection > Manage settings > Exclusions), or allow the file when it is flagged. Only do that for a folder you
-  control and a binary you verified.
+- If Windows Defender or another product quarantines it, that is the usual verdict for a miner binary, not proof that
+  this file was tampered with. Check the package's SHA-256 against the value in the download section before you decide
+  anything. This README does not recommend turning off protection or adding an exclusion for the folder.
 - The app itself is plain Python you can read: `xmrpanel/*.py`.
 
 ### Safety defaults
@@ -183,7 +193,7 @@ What the app does:
 - **Consent.** Mining never starts on its own. The first Start requires ticking a consent box; the panel records it. There is
   no autostart, no schedule, no hidden mode, and the miner stops when the panel closes. A leftover miner from a crashed
   session is killed at the next start, and only after the panel confirms the pid belongs to XMRig.
-- **No secrets in the release.** No wallet address, seed phrase or key is in the repository; runtime state (`data/`,
+- **No secrets in the package.** No wallet address, seed phrase or key is in the repository; runtime state (`data/`,
   `bin/`) is gitignored. A regression test scans the tree and fails if any valid Monero address other than the documented
   test vector appears.
 
@@ -191,8 +201,8 @@ What is not covered (known limits, please read):
 - **The wallet address is visible to other users on the same machine** while mining, because XMRig receives it on its
   command line. Use the panel on a single-user account or a machine you trust.
 - XMRig's local API token is also passed on the command line; XMRig's API runs in restricted (read-only) mode.
-- The release is **not code-signed**. Windows SmartScreen and some antivirus products will flag the launcher and the
-  downloaded miner - see the antivirus section.
+- The Windows package is **not code-signed**. Windows SmartScreen and some antivirus products may flag the launcher
+  and the downloaded miner - see the antivirus section.
 - The `SHA256SUMS` file itself is not PGP-verified; trust rests on TLS to github.com plus that file.
 - The Windows portable package bundles the official CPython embeddable runtime fetched over TLS from python.org; its
   SHA-256 is recorded in `BUILD-INFO.txt` inside the package so you can compare it with python.org, but it is not pinned
