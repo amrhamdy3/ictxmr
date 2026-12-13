@@ -1,6 +1,6 @@
 artifact: ICTXMR-1.0.0-windows-x64-portable.zip
-bytes: 11144921
-sha256: e0bee2490d6055ef8a144c757d1cc57e3a830e143bb9ca8651ef743e559197b1
+bytes: 11145368
+sha256: a69ad1153630d9b9bb21dd36d62e9d802fdae7cf27f2f2a233f3e8cab52294c3
 runner: win25-vs2026 / Windows
 python: Python 3.12.10
-content_sha256: d96e803cfbfe8023a17c4e4bfc741ea70ca6d7735f2cd16e4a08b38c08d159c1
+content_sha256: 15c75eaf6001d6542786760e6c6963707729098a9bc7e532590cabef57783d67
