@@ -46,6 +46,21 @@ def _read(path: str, default: str = "") -> str:
         return default
 
 
+def _cpuinfo_core_count(text: str) -> int:
+    """The "cpu cores" field, or 0 when /proc/cpuinfo does not carry it.
+
+    Containers and some virtual machines ship a cpuinfo without that line, so
+    the field is looked up by name instead of by splitting the file.
+    """
+    for line in text.splitlines():
+        if line.split(":", 1)[0].strip() == "cpu cores" and ":" in line:
+            try:
+                return int(line.split(":", 1)[1].strip())
+            except ValueError:
+                return 0
+    return 0
+
+
 def _detect_linux(info: CpuInfo) -> None:
     text = _read("/proc/cpuinfo")
     blocks = [b for b in text.split("\n\n") if b.strip()]
@@ -70,7 +85,7 @@ def _detect_linux(info: CpuInfo) -> None:
     info.flags = sorted(f for f in ("aes", "avx2", "avx512f", "sha_ni", "vmx", "svm") if f in flags)
     info.is_virtual = "hypervisor" in flags
     info.logical_cores = os.cpu_count() or len(blocks) or 1
-    info.physical_cores = len(cores) or int(re.sub(r"\D", "", _read("/proc/cpuinfo").split("cpu cores")[1][:4] or "0") or 0) or info.logical_cores
+    info.physical_cores = len(cores) or _cpuinfo_core_count(text) or info.logical_cores
 
     # L3: sysfs reports one entry per cache instance; shared_cpu_list lets us dedupe.
     seen = {}
