@@ -2,6 +2,9 @@
 
 [github.com/amrhamdy3/ictxmr](https://github.com/amrhamdy3/ictxmr)
 
+[![ci](https://github.com/amrhamdy3/ictxmr/actions/workflows/ci.yml/badge.svg)](https://github.com/amrhamdy3/ictxmr/actions/workflows/ci.yml)
+[![portable](https://github.com/amrhamdy3/ictxmr/actions/workflows/portable.yml/badge.svg)](https://github.com/amrhamdy3/ictxmr/actions/workflows/portable.yml)
+
 A two-button Monero miner for normal computers: paste your wallet once, press **Start**, press **Stop**.
 ICTXMR is a small local panel that runs the real [XMRig](https://github.com/xmrig/xmrig) miner on your own machine and
 shows you, in plain numbers, whether it is working and what it actually earns - including when the honest answer is that
@@ -49,6 +52,9 @@ python3 panel.py
 
 محتاج: Python 3.8+ (مفيش أي مكتبات خارجية)، وإنترنت لتحميل XMRig ولقراءة بيانات الشبكة والسعر.
 
+الاختبارات وبناء النسخة البورتابول والتحقق من الملف اللي نزّلته: [docs/BUILD-AND-VERIFY.md](docs/BUILD-AND-VERIFY.md)
+(الصفحة بالإنجليزي).
+
 أول مرة: دوس **تسطيب XMRig** — بينزّل النسخة الرسمية من GitHub ويتأكد من الـ SHA-256 بتاعها قبل ما يفكها.
 
 ### محتاج عنوان مونيرو
@@ -90,12 +96,21 @@ A local Monero (XMR) mining panel, Arabic and English, wrapped around the offici
 - If mining does not cover electricity, the top of the window says so in plain words and in red.
 
 ### Windows: portable 64-bit build
-The package is in this repository, not on a GitHub Release: `ci/ICTXMR-tested.zip`, 11,144,921 bytes,
-SHA-256 `e0bee2490d6055ef8a144c757d1cc57e3a830e143bb9ca8651ef743e559197b1`:
+Builds are published from a tag. Push `v1.0.0` and the `portable` workflow builds the package on Linux and Windows,
+checks that both builds have the same content hash, runs a Windows launch smoke on the archive it is about to publish,
+and attaches that archive plus `SHA256SUMS` to the GitHub Release for the tag. Nothing is committed back into the
+repository, and no release is published if any of those checks fails.
+
+To check a package before you run it: `sha256sum -c SHA256SUMS`, then
+`python3 tools/build_windows_portable.py --verify-zip <file>`. Both steps, and what each one proves, are in
+[docs/BUILD-AND-VERIFY.md](docs/BUILD-AND-VERIFY.md).
+
+A frozen earlier build is still kept in this repository at `ci/ICTXMR-tested.zip`, 11,144,921 bytes, SHA-256
+`e0bee2490d6055ef8a144c757d1cc57e3a830e143bb9ca8651ef743e559197b1`, pinned to commit `3ffcda5`:
 <https://github.com/amrhamdy3/ictxmr/raw/3ffcda5c50b03277f744f4d9dc3a51c046c4fd0f/ci/ICTXMR-tested.zip>
 
-The link is pinned to commit `3ffcda5`, so a later CI build dropped into `ci/` cannot silently replace what you
-download. It was tested on Windows x64 to launch and exit cleanly; that is a launch/exit smoke, not a mining test.
+It was tested on Windows x64 to launch and exit cleanly; that is a launch/exit smoke, not a mining test. It is older
+than the sources on this page, so prefer a release build.
 1. Unzip anywhere - no installer, no admin rights, no Python on the machine.
 2. Double-click `ICTXMR.cmd`.
 3. The panel opens in your browser. Paste your address, press **Install XMRig**, then **Start**.
@@ -112,6 +127,19 @@ It prints a link like `http://127.0.0.1:8787/?token=...` and opens your browser.
 the token in the link stops any other web page from driving your miner.
 
 Needs Python 3.8+ (no third-party packages) and internet for the XMRig download and for network/price data.
+
+### Tests, build and verify
+```bash
+python3 tests/test_core.py          # address checksum, earnings maths, thread recommendation
+python3 tests/test_security.py      # archive safety, XMRig trust chain, the local HTTP server
+python3 tests/test_regressions.py   # defects found and fixed
+python3 tests/test_packaging.py     # package manifest, content hash, verifier
+python3 tools/build_windows_portable.py                    # builds dist/ and dist/SHA256SUMS
+python3 tools/build_windows_portable.py --verify-zip FILE  # recomputes a package's content hash
+```
+All four test files are offline. The same commands run in the `ci` workflow on every push, on Linux and Windows, with
+Python 3.8, 3.10 and 3.12. The full walkthrough, including how to check a downloaded package and how a release is cut,
+is in [docs/BUILD-AND-VERIFY.md](docs/BUILD-AND-VERIFY.md).
 
 First time: press **Install XMRig**. It downloads the official release from GitHub and checks its SHA-256 against the
 release's own SHA256SUMS before unpacking.
@@ -162,8 +190,9 @@ What this app does about it:
 ### Safety defaults
 - Threads = min(physical cores, L3 MiB / 2) minus one core on machines with 4+ cores. RandomX is bound by L3 cache, and
   hyperthreads do not help.
-- The miner is stopped when you close the panel, and a leftover miner from a crashed session is killed on the next start
-  (pid file in `data/`).
+- The miner is stopped when you close the panel. On Linux and macOS a leftover miner from a crashed session is killed on
+  the next start, and only after the panel confirms the pid belongs to XMRig. On Windows the pid file is cleared but no
+  process is killed, so check Task Manager for a stray `xmrig.exe` if a previous session ended badly.
 - The panel refuses to bind anything other than localhost.
 
 ### Troubleshooting
@@ -192,7 +221,8 @@ What the app does:
   `X-Content-Type-Options: nosniff` and a strict CSP. The token is stripped from the address bar after load.
 - **Consent.** Mining never starts on its own. The first Start requires ticking a consent box; the panel records it. There is
   no autostart, no schedule, no hidden mode, and the miner stops when the panel closes. A leftover miner from a crashed
-  session is killed at the next start, and only after the panel confirms the pid belongs to XMRig.
+  session is killed at the next start on Linux and macOS, and only after the panel confirms the pid belongs to XMRig;
+  on Windows the pid file is cleared but the process is not killed, as stated under Safety defaults.
 - **No secrets in the package.** No wallet address, seed phrase or key is in the repository; runtime state (`data/`,
   `bin/`) is gitignored. A regression test scans the tree and fails if any valid Monero address other than the documented
   test vector appears.
@@ -204,9 +234,10 @@ What is not covered (known limits, please read):
 - The Windows package is **not code-signed**. Windows SmartScreen and some antivirus products may flag the launcher
   and the downloaded miner - see the antivirus section.
 - The `SHA256SUMS` file itself is not PGP-verified; trust rests on TLS to github.com plus that file.
-- The Windows portable package bundles the official CPython embeddable runtime fetched over TLS from python.org; its
-  SHA-256 is recorded in `BUILD-INFO.txt` inside the package so you can compare it with python.org, but it is not pinned
-  in this repository.
+- The Windows portable package bundles the official CPython embeddable runtime fetched over TLS from python.org. Its
+  SHA-256 is pinned in `tools/build_windows_portable.py` (`PY_SHA256`), and the build refuses an archive that does not
+  match, so the same value is in the source and in `BUILD-INFO.txt` inside the package. You can still compare it with
+  the file on python.org yourself.
 - No audit has been performed by a third party. These are ordinary engineering defences, not a guarantee.
 
 ### Licence and credits

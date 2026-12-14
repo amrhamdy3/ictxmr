@@ -1,0 +1,219 @@
+name: portable
+
+# Builds the portable Windows x64 package from the sources in this commit,
+# checks that the build is reproducible, runs a real Windows launch smoke on the
+# exact archive a user downloads, and - only for a v* tag - publishes that
+# archive with its checksums as a GitHub Release.
+#
+# This workflow never commits anything back into the repository. Earlier
+# versions copied the ZIP and the screenshots into ci/ on every push, which grew
+# the repository and produced commits that no workflow ever checked.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: build and verify / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build twice and require identical archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/build_windows_portable.py | tee build-1.log
+          first=$(sha256sum dist/ICTXMR-*.zip | awk '{print $1}')
+          python tools/build_windows_portable.py > build-2.log
+          second=$(sha256sum dist/ICTXMR-*.zip | awk '{print $1}')
+          echo "first build  $first"
+          echo "second build $second"
+          test "$first" = "$second"
+
+      - name: Verify the package against its own manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/build_windows_portable.py --verify-zip dist/ICTXMR-*.zip | tee verify.txt
+          grep '^content sha256:' verify.txt | awk '{print $3}' > content-sha256.txt
+          cat content-sha256.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.os }}
+          path: |
+            dist/ICTXMR-*.zip
+            dist/SHA256SUMS
+            content-sha256.txt
+          if-no-files-found: error
+
+  reproducible:
+    name: content hash is the same on every operating system
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Compare the content hashes
+        run: |
+          set -euo pipefail
+          find artifacts -name content-sha256.txt -print -exec cat {} \;
+          distinct=$(find artifacts -name content-sha256.txt -exec cat {} \; | sort -u | wc -l)
+          echo "distinct content hashes: $distinct"
+          test "$distinct" -eq 1
+
+  smoke-windows:
+    name: Windows launch smoke (no mining, no XMRig)
+    needs: package
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-windows-latest
+          path: pkg
+
+      - name: Check the download against the published SHA-256
+        shell: pwsh
+        run: |
+          $zip = (Get-ChildItem pkg/ICTXMR-*.zip).FullName
+          $expected = ((Get-Content pkg/SHA256SUMS) -split '\s+')[0]
+          $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "expected $expected"
+          "actual   $actual"
+          if ($expected -ne $actual) { throw "SHA-256 mismatch" }
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\pkg" -Force
+          "files unpacked: " + ((Get-ChildItem "$env:RUNNER_TEMP\pkg\ICTXMR" -Recurse -File | Measure-Object).Count)
+
+      - name: Run the bundled interpreter and the panel entry point
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\pkg\ICTXMR"
+          "launcher exists: $(Test-Path "$dir\ICTXMR.cmd")"
+          & "$dir\runtime\python.exe" --version
+          & "$dir\runtime\python.exe" "$dir\panel.py" --version
+          & "$dir\runtime\python.exe" "$dir\panel.py" --check
+
+      - name: Invoke the real ICTXMR.cmd launcher
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\pkg\ICTXMR"
+          $proc = Start-Process -FilePath "cmd.exe" `
+                  -ArgumentList @("/c", "$dir\ICTXMR.cmd", "--no-browser", "--port", "8788") `
+                  -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 12
+          try {
+            $r = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:8788/" -TimeoutSec 20
+            "launcher page status: $($r.StatusCode)"
+            "launcher page has ICTXMR: $([bool]($r.Content -match 'ICTXMR'))"
+          } catch { "launcher page failed: $($_.Exception.Message)" }
+          Get-Process python -ErrorAction SilentlyContinue | Stop-Process -Force
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          "python processes left: $((Get-Process python -ErrorAction SilentlyContinue | Measure-Object).Count)"
+
+      - name: Start the panel, read the idle UI, shut it down (no mining, no XMRig)
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\pkg\ICTXMR"
+          $log = "$env:RUNNER_TEMP\panel.log"
+          $err = "$env:RUNNER_TEMP\panel.err"
+          $p = Start-Process -FilePath "$dir\runtime\python.exe" `
+               -ArgumentList @("-u", "$dir\panel.py", "--no-browser", "--port", "8787") `
+               -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+          Start-Sleep -Seconds 10
+          $page = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:8787/" -TimeoutSec 20
+          "page status: $($page.StatusCode)"
+          "page has ICTXMR: $([bool]($page.Content -match 'ICTXMR'))"
+          "page has consent text: $([bool]($page.Content -match 'أوافق'))"
+          "page has creator credit: $([bool]($page.Content -match 'Amr Hamdy'))"
+          $tok = ([regex]::Match((Get-Content $log -Raw), 'token=([A-Za-z0-9_\-]+)')).Groups[1].Value
+          "token length: $($tok.Length)"
+          $state = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:8787/api/state?token=$tok" -TimeoutSec 20).Content | ConvertFrom-Json
+          "state ok: $($state.ok)"
+          "cpu: $($state.cpu.model)"
+          "threads recommended: $($state.recommend.threads)"
+          "consent_given: $($state.config.consent_given)"
+          "creator: $($state.config.creator)"
+          "miner state: $($state.miner.state)"
+          "xmrig installed: $($state.binary.found)"
+          $edge = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+          if (-not (Test-Path $edge)) { $edge = "C:\Program Files\Microsoft\Edge\Application\msedge.exe" }
+          "edge present: $(Test-Path $edge)"
+          if (Test-Path $edge) {
+            & $edge --headless=new --disable-gpu --no-first-run --no-default-browser-check `
+                    --user-data-dir="$env:RUNNER_TEMP\edge" --hide-scrollbars `
+                    --window-size=1400,2300 --virtual-time-budget=9000 `
+                    "--screenshot=$env:RUNNER_TEMP\ui.png" `
+                    "http://127.0.0.1:8787/?token=$tok" 2>&1 | Select-Object -Last 3
+            Start-Sleep -Seconds 2
+          }
+          $shot = Test-Path "$env:RUNNER_TEMP\ui.png"
+          "screenshot written: $shot"
+          if ($shot) { "screenshot bytes: $((Get-Item $env:RUNNER_TEMP\ui.png).Length)" }
+          Stop-Process -Id $p.Id -Force
+          Start-Sleep -Seconds 3
+          "panel exited: $($p.HasExited)"
+          "xmrig processes: $((Get-Process xmrig -ErrorAction SilentlyContinue | Measure-Object).Count)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-ui-screenshot
+          path: ${{ runner.temp }}/ui.png
+          if-no-files-found: warn
+
+  release:
+    name: publish the release for a v* tag
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [package, reproducible, smoke-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-ubuntu-latest
+          path: dist
+
+      - name: Create the release with the archive and its checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          {
+            echo "Portable Windows x64 package for ${tag}."
+            echo ""
+            echo "Check the download against the published checksum:"
+            echo ""
+            echo '```'
+            echo "sha256sum -c SHA256SUMS"
+            echo '```'
+            echo ""
+            echo "Content hash (identical on every operating system, also recorded inside BUILD-INFO.txt):"
+            echo ""
+            echo '```'
+            cat content-sha256.txt
+            echo '```'
+            echo ""
+            echo "Built from commit ${GITHUB_SHA} by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}."
+            echo "Not code-signed. Windows SmartScreen may warn on first run."
+          } > NOTES.md
+          gh release create "$tag" dist/ICTXMR-*.zip dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --title "ICTXMR ${tag}" --notes-file NOTES.md
