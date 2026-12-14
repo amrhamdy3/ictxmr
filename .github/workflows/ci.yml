@@ -1,0 +1,58 @@
+name: ci
+
+# The checks that have to pass before anything else matters: the address,
+# earnings and thread maths, the security regressions, and the defect
+# regressions. Runs on every push and every pull request, on Linux and Windows,
+# against the oldest Python the README claims (3.8) and the two current ones.
+#
+# Nothing here needs a wallet, a pool, XMRig or the network.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: tests / ${{ matrix.os }} / python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            python: "3.8"
+          - os: ubuntu-latest
+            python: "3.10"
+          - os: ubuntu-latest
+            python: "3.12"
+          - os: windows-latest
+            python: "3.12"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Python and package version
+        run: python panel.py --version
+
+      - name: Core tests (address checksum, earnings maths, thread recommendation)
+        run: python tests/test_core.py
+
+      - name: Security regression tests (archive safety, download trust chain, local server)
+        run: python tests/test_security.py
+
+      - name: Defect regression tests (cpuinfo without a cores line, daemon list)
+        run: python tests/test_regressions.py
+
+      - name: Packaging tests (manifest paths, content hash, verifier)
+        run: python tests/test_packaging.py
