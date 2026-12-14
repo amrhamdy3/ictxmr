@@ -113,6 +113,34 @@ class TestVerifier(unittest.TestCase):
         self.assertEqual(build_mod.verify_zip(zf, good, quiet=True), 0)
         self.assertEqual(build_mod.verify_zip(zf, "0" * 64, quiet=True), 1)
 
+    def test_build_info_with_crlf_is_read(self):
+        """The manifest was written with CRLF on Windows, and a verifier that split
+        on LF alone read nothing and reported a match it had never checked."""
+        zf = make_package_zip(self.tmp, {"panel.py": b"y"})
+        rewritten = os.path.join(self.tmp, "crlf.zip")
+        with zipfile.ZipFile(zf) as src, zipfile.ZipFile(rewritten, "w") as dst:
+            for item in src.infolist():
+                data = src.read(item.filename)
+                if item.filename.endswith("BUILD-INFO.txt"):
+                    data = data.replace(b"\n", b"\r\n")
+                dst.writestr(item, data)
+        listing = build_mod.build_listing(os.path.join(self.tmp, "ICTXMR"))
+        expected = build_mod.content_hash(listing)
+        self.assertEqual(build_mod.verify_zip(rewritten, expected, quiet=True), 0)
+
+    def test_package_without_build_info_is_refused(self):
+        out = os.path.join(self.tmp, "no-manifest.zip")
+        with zipfile.ZipFile(out, "w") as zf:
+            zf.writestr("ICTXMR/panel.py", b"y")
+        self.assertEqual(build_mod.verify_zip(out, quiet=True), 1)
+
+    def test_unreadable_build_info_is_refused(self):
+        out = os.path.join(self.tmp, "bad-manifest.zip")
+        with zipfile.ZipFile(out, "w") as zf:
+            zf.writestr("ICTXMR/panel.py", b"y")
+            zf.writestr("ICTXMR/BUILD-INFO.txt", b"not json at all\n")
+        self.assertEqual(build_mod.verify_zip(out, quiet=True), 1)
+
     def test_altered_package_is_refused(self):
         zf = make_package_zip(self.tmp, {"panel.py": b"y"})
         tampered = os.path.join(self.tmp, "tampered.zip")
