@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the portable Windows x64 package.
+"""Build the portable Windows x64 package, or verify one that was already built.
 
 Result: dist/ICTXMR-<version>-windows-x64-portable.zip containing
 
@@ -11,10 +11,30 @@ Result: dist/ICTXMR-<version>-windows-x64-portable.zip containing
       README.md  LICENSE  THIRD-PARTY-NOTICES.md  BUILD-INFO.txt
       runtime/            official CPython embeddable amd64 runtime
 
+plus dist/SHA256SUMS, one line per artifact, so a download can be checked with
+`sha256sum -c SHA256SUMS`.
+
 Nothing here needs Windows to build, and nothing is compiled: the package is a
 copy of the Python sources plus the official embeddable interpreter.
 
-    python3 tools/build_windows_portable.py [--python-sha256 <hex>]
+    python3 tools/build_windows_portable.py
+    python3 tools/build_windows_portable.py --verify-zip dist/ICTXMR-1.0.0-windows-x64-portable.zip
+
+Two hashes are published, and they answer different questions:
+
+  content_sha256  a hash of the package *contents*: every file path (always
+                  written with forward slashes) and the SHA-256 of its bytes.
+                  It is the same on every operating system, so it is the value
+                  that shows the build is reproducible. It is recorded inside
+                  BUILD-INFO.txt and printed by --verify-zip.
+  SHA-256 of the .zip  the hash of the archive you actually downloaded. It is
+                  what you check a download against. Two builds of the same
+                  commit on the same runner image give the same bytes, but the
+                  bytes can differ between operating systems because the zlib
+                  that compresses the archive differs. The content hash is the
+                  one that does not move.
+
+See docs/BUILD-AND-VERIFY.md for the steps a stranger follows.
 """
 from __future__ import annotations
 
@@ -22,18 +42,25 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import shutil
+import subprocess
 import sys
-import time
 import urllib.request
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PY_VERSION = "3.12.8"
 PY_URL = "https://www.python.org/ftp/python/%s/python-%s-embed-amd64.zip" % (PY_VERSION, PY_VERSION)
+# Pinned so a changed or replaced interpreter archive stops the build instead of
+# being packaged quietly. Override with --python-sha256 only when you have
+# checked the new file against python.org yourself.
+PY_SHA256 = "8d3f33be9eb810f23c102f08475af2854e50484b8e4e06275e937be61ce3d2fb"
 UA = "ictxmr-build/1.0"
 APP_FILES = ["panel.py", "README.md", "LICENSE", "THIRD-PARTY-NOTICES.md"]
 APP_DIRS = ["xmrpanel"]
+PACKAGE_DIR = "ICTXMR"
+BUILD_INFO = "BUILD-INFO.txt"
 
 START_HERE = """ICTXMR - portable Windows x64
 ================================
@@ -79,32 +106,82 @@ def download(url: str, dest: str) -> None:
         shutil.copyfileobj(resp, fh)
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--python-sha256", default="", help="expected SHA-256 of the embeddable zip")
-    ap.add_argument("--out-dir", default=os.path.join(ROOT, "dist"))
-    args = ap.parse_args()
+def posix_rel(path: str, base: str) -> str:
+    """A relative path that reads the same on every platform.
 
-    version = "1.0.0"
+    os.path.relpath returns backslashes on Windows. Writing those into the
+    manifest made the content hash depend on the operating system that built
+    the package, which is exactly what the hash is supposed to rule out.
+    """
+    return os.path.relpath(path, base).replace(os.sep, "/")
+
+
+def build_listing(stage: str) -> list:
+    """[(relative path with forward slashes, sha256)] for every packaged file.
+
+    BUILD-INFO.txt is left out: it records this list, so it cannot be part of
+    the hash it carries.
+    """
+    listing = []
+    for dirpath, dirnames, files in os.walk(stage):
+        dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
+        for name in sorted(files):
+            path = os.path.join(dirpath, name)
+            rel = posix_rel(path, stage)
+            if rel == BUILD_INFO:
+                continue
+            listing.append((rel, sha256(path)))
+    return sorted(listing)
+
+
+def content_hash(listing) -> str:
+    """One hash over the package contents, independent of the operating system."""
+    digest = hashlib.sha256()
+    for rel, file_sha in sorted(listing):
+        digest.update(("%s  %s\n" % (file_sha, rel)).encode("utf-8"))
+    return digest.hexdigest()
+
+
+def source_commit() -> str:
+    try:
+        out = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, timeout=15)
+        if out.returncode == 0:
+            commit = out.stdout.decode().strip()
+            dirty = subprocess.run(["git", "-C", ROOT, "status", "--porcelain"],
+                                   capture_output=True, timeout=15).stdout.strip()
+            return commit + (" (working tree had uncommitted changes)" if dirty else "")
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "unknown"
+
+
+def version_from_sources() -> str:
     init = open(os.path.join(ROOT, "xmrpanel", "__init__.py"), encoding="utf-8").read()
     for line in init.splitlines():
         if line.startswith("__version__"):
-            version = line.split("=")[1].strip().strip('"\'')
-    build = os.path.join(ROOT, "build")
-    os.makedirs(build, exist_ok=True)
-    os.makedirs(args.out_dir, exist_ok=True)
+            return line.split("=", 1)[1].strip().strip("\"'")
+    return "0.0.0"
 
-    py_zip = os.path.join(build, os.path.basename(PY_URL))
+
+def build(out_dir: str, python_sha256: str = "") -> dict:
+    version = version_from_sources()
+    build_dir = os.path.join(ROOT, "build")
+    os.makedirs(build_dir, exist_ok=True)
+    os.makedirs(out_dir, exist_ok=True)
+
+    py_zip = os.path.join(build_dir, os.path.basename(PY_URL))
     if not os.path.isfile(py_zip):
         print("downloading", PY_URL)
         download(PY_URL, py_zip)
     py_sha = sha256(py_zip)
     print("embeddable python %s sha256=%s" % (PY_VERSION, py_sha))
-    if args.python_sha256 and py_sha != args.python_sha256.lower():
-        print("REFUSING: SHA-256 does not match --python-sha256", file=sys.stderr)
-        return 2
+    expected_py = (python_sha256 or PY_SHA256).lower()
+    if py_sha != expected_py:
+        print("REFUSING: the interpreter archive does not match the pinned SHA-256 "
+              "(got %s, expected %s)" % (py_sha, expected_py), file=sys.stderr)
+        raise SystemExit(2)
 
-    stage = os.path.join(build, "ICTXMR")
+    stage = os.path.join(build_dir, PACKAGE_DIR)
     shutil.rmtree(stage, ignore_errors=True)
     os.makedirs(stage)
     for name in APP_FILES:
@@ -127,50 +204,117 @@ def main() -> int:
     with open(os.path.join(stage, "START-HERE.txt"), "w", newline="\r\n", encoding="utf-8") as fh:
         fh.write(START_HERE)
 
-    listing = []
-    for dirpath, dirnames, files in os.walk(stage):
-        dirnames[:] = [d for d in dirnames if d != "__pycache__"]
-        for f in sorted(files):
-            p = os.path.join(dirpath, f)
-            listing.append("%s  %s" % (sha256(p)[:16], os.path.relpath(p, stage)))
-    manifest = hashlib.sha256()
-    for line in sorted(listing):
-        manifest.update((line.split("  ", 1)[1] + " " + line.split("  ", 1)[0] + "\n").encode())
-    content_sha = manifest.hexdigest()
+    listing = build_listing(stage)
+    content_sha = content_hash(listing)
     print("content sha256:", content_sha)
 
     info = {
         "app": "ICTXMR %s" % version,
         "created_by": "Amr Hamdy",
-        "reproducible": "yes - fixed entry order and timestamps, no build clock in the archive",
-        "built_on": "linux-x86_64 (packaging only; not executed on Windows here)",
+        "source_commit": source_commit(),
+        "built_on": {"os": platform.system(), "arch": platform.machine(),
+                     "python": platform.python_version()},
+        "content_sha256": content_sha,
+        "content_sha256_meaning": ("SHA-256 over every packaged path (forward slashes) and its file "
+                                   "SHA-256, sorted. Same value on every operating system; excludes "
+                                   "this file."),
+        "zip_sha256_note": ("The .zip itself is listed in SHA256SUMS next to it. Its bytes can differ "
+                            "between operating systems because zlib differs; the content hash above "
+                            "does not."),
         "python_runtime": {"version": PY_VERSION, "source": PY_URL, "sha256": py_sha},
         "xmrig": "not bundled; downloaded at first run from the official release, SHA-256 verified",
     }
-    with open(os.path.join(stage, "BUILD-INFO.txt"), "w", encoding="utf-8") as fh:
-        fh.write(json.dumps(info, indent=2) + "\n\nfiles:\n" + "\n".join(listing) + "\n")
+    with open(os.path.join(stage, BUILD_INFO), "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(info, indent=2) + "\n\n")
+        fh.write("files (sha256, path):\n")
+        for rel, file_sha in listing:
+            fh.write("%s  %s\n" % (file_sha, rel))
 
-    out = os.path.join(args.out_dir, "ICTXMR-%s-windows-x64-portable.zip" % version)
+    out = os.path.join(out_dir, "ICTXMR-%s-windows-x64-portable.zip" % version)
     if os.path.exists(out):
         os.remove(out)
-    # Deterministic archive: fixed timestamps and a fixed entry order, so the same
-    # sources always produce the same bytes and the same SHA-256 anywhere it is built.
+    # Deterministic archive: fixed timestamps, fixed entry order and no build
+    # clock, so the same sources give the same archive on the same platform.
     fixed_time = (2026, 1, 1, 0, 0, 0)
     entries = []
     for dirpath, dirnames, files in os.walk(stage):
-        dirnames[:] = [d for d in dirnames if d != "__pycache__"]
-        for f in files:
-            p = os.path.join(dirpath, f)
-            entries.append((os.path.relpath(p, os.path.dirname(stage)).replace(os.sep, "/"), p))
+        dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
+        for name in files:
+            path = os.path.join(dirpath, name)
+            entries.append((posix_rel(path, os.path.dirname(stage)), path))
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
-        for arcname, p in sorted(entries):
+        for arcname, path in sorted(entries):
             zinfo = zipfile.ZipInfo(arcname, date_time=fixed_time)
             zinfo.compress_type = zipfile.ZIP_DEFLATED
             zinfo.external_attr = (0o644 & 0xFFFF) << 16
-            with open(p, "rb") as fh:
+            with open(path, "rb") as fh:
                 zf.writestr(zinfo, fh.read())
-    print("wrote", out, os.path.getsize(out), "bytes")
+
+    zip_sha = sha256(out)
+    sums_path = os.path.join(out_dir, "SHA256SUMS")
+    with open(sums_path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("%s  %s\n" % (zip_sha, os.path.basename(out)))
+
+    print("wrote %s %d bytes" % (out, os.path.getsize(out)))
+    print("zip sha256:", zip_sha)
+    print("wrote %s" % sums_path)
     print(json.dumps(info, indent=2))
+    return {"zip": out, "zip_sha256": zip_sha, "content_sha256": content_sha,
+            "bytes": os.path.getsize(out), "sums": sums_path, "version": version}
+
+
+def verify_zip(path: str, expect_content_sha256: str = "", quiet: bool = False) -> int:
+    """Recompute the content hash from an existing package and compare it."""
+    def say(message: str) -> None:
+        if not quiet:
+            print(message)
+
+    with zipfile.ZipFile(path) as zf:
+        names = [n for n in zf.namelist() if not n.endswith("/")]
+        listing = []
+        recorded = None
+        for name in names:
+            parts = name.split("/")
+            rel = "/".join(parts[1:]) if len(parts) > 1 else name
+            if rel == BUILD_INFO:
+                with zf.open(name) as fh:
+                    text = fh.read().decode("utf-8", "replace")
+                head = text.split("\n\nfiles (sha256, path):", 1)[0]
+                try:
+                    recorded = json.loads(head).get("content_sha256")
+                except ValueError:
+                    recorded = None
+                continue
+            listing.append((rel, hashlib.sha256(zf.read(name)).hexdigest()))
+    got = content_hash(listing)
+    say("file:            %s" % path)
+    say("files:           %d" % len(listing))
+    say("content sha256:  %s" % got)
+    say("recorded in pkg: %s" % (recorded or "missing"))
+    ok = True
+    if recorded and recorded != got:
+        say("MISMATCH: the package's own BUILD-INFO.txt records a different content hash.")
+        ok = False
+    if expect_content_sha256 and expect_content_sha256.lower() != got:
+        say("MISMATCH: expected %s" % expect_content_sha256.lower())
+        ok = False
+    say("RESULT: %s" % ("content hash matches" if ok else "content hash does NOT match"))
+    return 0 if ok else 1
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Build or verify the ICTXMR portable Windows package")
+    ap.add_argument("--python-sha256", default="",
+                    help="expected SHA-256 of the embeddable zip (default: the pinned value in this file)")
+    ap.add_argument("--out-dir", default=os.path.join(ROOT, "dist"))
+    ap.add_argument("--verify-zip", default="",
+                    help="do not build; recompute the content hash of an existing package")
+    ap.add_argument("--expect-content-sha256", default="",
+                    help="with --verify-zip, fail unless the content hash is this value")
+    args = ap.parse_args()
+    if args.verify_zip:
+        return verify_zip(args.verify_zip, args.expect_content_sha256)
+    build(args.out_dir, args.python_sha256)
     return 0
 
 
