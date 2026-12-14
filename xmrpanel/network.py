@@ -19,7 +19,6 @@ UA = "ictxmr/1.0 (local Monero mining panel)"
 DAEMON_RPCS = [
     "https://xmr-node.cakewallet.com:18081/json_rpc",
     "https://node.sethforprivacy.com:18089/json_rpc",
-    "https://xmr-node.cakewallet.com:18081/json_rpc",
 ]
 XMRCHAIN = "https://xmrchain.net/api/networkinfo"
 COINGECKO = "https://api.coingecko.com/api/v3/simple/price?ids=monero&vs_currencies=usd,egp"
