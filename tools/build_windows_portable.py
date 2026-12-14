@@ -156,7 +156,8 @@ def source_commit() -> str:
 
 
 def version_from_sources() -> str:
-    init = open(os.path.join(ROOT, "xmrpanel", "__init__.py"), encoding="utf-8").read()
+    with open(os.path.join(ROOT, "xmrpanel", "__init__.py"), encoding="utf-8") as fh:
+        init = fh.read()
     for line in init.splitlines():
         if line.startswith("__version__"):
             return line.split("=", 1)[1].strip().strip("\"'")
@@ -224,7 +225,7 @@ def build(out_dir: str, python_sha256: str = "") -> dict:
         "python_runtime": {"version": PY_VERSION, "source": PY_URL, "sha256": py_sha},
         "xmrig": "not bundled; downloaded at first run from the official release, SHA-256 verified",
     }
-    with open(os.path.join(stage, BUILD_INFO), "w", encoding="utf-8") as fh:
+    with open(os.path.join(stage, BUILD_INFO), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps(info, indent=2) + "\n\n")
         fh.write("files (sha256, path):\n")
         for rel, file_sha in listing:
@@ -263,6 +264,17 @@ def build(out_dir: str, python_sha256: str = "") -> dict:
             "bytes": os.path.getsize(out), "sums": sums_path, "version": version}
 
 
+def read_build_info(text: str) -> dict:
+    """Parse the JSON head of a BUILD-INFO.txt, whatever line endings it has.
+
+    On Windows the file used to be written with CRLF, and a verifier that split
+    on "\n\n" then read nothing and reported a match it had never checked.
+    """
+    normalised = text.replace("\r\n", "\n").replace("\r", "\n")
+    head = normalised.split("\n\nfiles (sha256, path):", 1)[0]
+    return json.loads(head)
+
+
 def verify_zip(path: str, expect_content_sha256: str = "", quiet: bool = False) -> int:
     """Recompute the content hash from an existing package and compare it."""
     def say(message: str) -> None:
@@ -273,15 +285,16 @@ def verify_zip(path: str, expect_content_sha256: str = "", quiet: bool = False) 
         names = [n for n in zf.namelist() if not n.endswith("/")]
         listing = []
         recorded = None
+        build_info_seen = False
         for name in names:
             parts = name.split("/")
             rel = "/".join(parts[1:]) if len(parts) > 1 else name
             if rel == BUILD_INFO:
+                build_info_seen = True
                 with zf.open(name) as fh:
                     text = fh.read().decode("utf-8", "replace")
-                head = text.split("\n\nfiles (sha256, path):", 1)[0]
                 try:
-                    recorded = json.loads(head).get("content_sha256")
+                    recorded = read_build_info(text).get("content_sha256")
                 except ValueError:
                     recorded = None
                 continue
@@ -292,7 +305,13 @@ def verify_zip(path: str, expect_content_sha256: str = "", quiet: bool = False) 
     say("content sha256:  %s" % got)
     say("recorded in pkg: %s" % (recorded or "missing"))
     ok = True
-    if recorded and recorded != got:
+    if not build_info_seen:
+        say("REFUSED: the package has no BUILD-INFO.txt, so there is nothing to check it against.")
+        ok = False
+    elif not recorded:
+        say("REFUSED: BUILD-INFO.txt is present but does not record a content hash.")
+        ok = False
+    elif recorded != got:
         say("MISMATCH: the package's own BUILD-INFO.txt records a different content hash.")
         ok = False
     if expect_content_sha256 and expect_content_sha256.lower() != got:
