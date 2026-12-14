@@ -53,13 +53,18 @@ jobs:
           grep '^content sha256:' verify.txt | awk '{print $3}' > content-sha256.txt
           cat content-sha256.txt
 
+      - name: Collect the files the other jobs download
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifact
+          cp dist/ICTXMR-*.zip dist/SHA256SUMS content-sha256.txt artifact/
+          ls -l artifact
+
       - uses: actions/upload-artifact@v4
         with:
           name: package-${{ matrix.os }}
-          path: |
-            dist/ICTXMR-*.zip
-            dist/SHA256SUMS
-            content-sha256.txt
+          path: artifact/
           if-no-files-found: error
 
   reproducible:
