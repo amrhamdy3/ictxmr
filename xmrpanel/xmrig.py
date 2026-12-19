@@ -118,10 +118,30 @@ def asset_candidates() -> list:
     return ["linux-static-x64.tar.gz"]
 
 
-def _http(url: str, timeout: float = 60) -> bytes:
+def _http(url: str, timeout: float = 60, progress=None) -> bytes:
+    """Fetch a URL. progress(done_bytes, total_bytes) is called as the body
+    arrives, so a 12 MiB download on a slow line is not an unexplained pause."""
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+        if progress is None:
+            return resp.read()
+        try:
+            total = int(resp.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            total = 0
+        chunks = []
+        done = 0
+        while True:
+            block = resp.read(64 * 1024)
+            if not block:
+                break
+            chunks.append(block)
+            done += len(block)
+            try:
+                progress(done, total)
+            except Exception:  # noqa: BLE001 - a progress callback must never break the download
+                pass
+        return b"".join(chunks)
 
 
 def find_binary(root: str) -> str | None:
@@ -144,8 +164,20 @@ def binary_version(path: str) -> str | None:
         return None
 
 
-def install(root: str) -> dict:
-    """Download + verify + unpack the official XMRig release into <root>/bin."""
+def install(root: str, progress=None, stage=None) -> dict:
+    """Download + verify + unpack the official XMRig release into <root>/bin.
+
+    progress(done_bytes, total_bytes) reports the download as it arrives and
+    stage(name) reports the steps around it ("verifying", "unpacking"), so the
+    panel can show what is happening during a first start.
+    """
+    def _stage(name: str) -> None:
+        if stage is not None:
+            try:
+                stage(name)
+            except Exception:  # noqa: BLE001
+                pass
+
     os.makedirs(os.path.join(root, "bin"), exist_ok=True)
     try:
         meta = json.loads(_http(RELEASE_API).decode())
@@ -171,7 +203,7 @@ def install(root: str) -> dict:
     if not url.startswith(TRUSTED_DOWNLOAD_PREFIXES):
         raise RuntimeError("refusing a download URL outside the official release: %s" % url)
     _log("downloading %s" % name)
-    blob = _http(url, timeout=180)
+    blob = _http(url, timeout=180, progress=progress)
     sums_url = names.get("SHA256SUMS")
     if not sums_url:
         raise RuntimeError("release has no SHA256SUMS; refusing to install unverified")
@@ -184,9 +216,11 @@ def install(root: str) -> dict:
             break
     if not expected:
         raise RuntimeError("no SHA-256 listed for %s" % name)
+    _stage("verifying")
     got = hashlib.sha256(blob).hexdigest()
     if got != expected:
         raise RuntimeError("SHA-256 mismatch (got %s, expected %s) - not installing" % (got, expected))
+    _stage("unpacking")
     tmp = os.path.join(root, "bin", name)
     with open(tmp, "wb") as fh:
         fh.write(blob)
