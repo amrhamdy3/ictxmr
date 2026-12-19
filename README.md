@@ -37,7 +37,7 @@ it earns less than the electricity.
 ويندوز x64 إنه بيفتح ويقفل من غير أخطاء — ده اختبار فتح/قفل بس، والتعدين نفسه ما اتجربش في الاختبار ده.
 1. فك الضغط في أي مكان (مش لازم تسطّب حاجة، ومش محتاج Python على الجهاز).
 2. دبل كليك على `ICTXMR.cmd`.
-3. المتصفح هيفتح على اللوحة. حط عنوان المحفظة، دوس **تسطيب XMRig**، وبعدها **تشغيل**.
+3. المتصفح هيفتح على اللوحة. حط عنوان المحفظة ودوس **تشغيل التعدين** — أول مرة بينزّل XMRig لوحده، واللوحة بتوريك كل خطوة.
 
 الجوّه: كود التطبيق + نسخة Python الرسمية المحمولة (CPython 3.12.8 embeddable amd64) + مشغّل. XMRig مش مضموم في الملف،
 بينزّل أول مرة من الإصدار الرسمي بعد التحقق من الـ SHA-256. محتاج إنترنت أول مرة.
@@ -55,7 +55,7 @@ python3 panel.py
 الاختبارات وبناء النسخة البورتابول والتحقق من الملف اللي نزّلته: [docs/BUILD-AND-VERIFY.md](docs/BUILD-AND-VERIFY.md)
 (الصفحة بالإنجليزي).
 
-أول مرة: دوس **تسطيب XMRig** — بينزّل النسخة الرسمية من GitHub ويتأكد من الـ SHA-256 بتاعها قبل ما يفكها.
+أول مرة: دوس **تشغيل التعدين** وبس. اللوحة بتنزّل النسخة الرسمية من XMRig من GitHub، بتتأكد من الـ SHA-256 بتاعتها قبل ما تفكها، وبعدها بتشغّل المعدن وتستنى اتصال البول — وكل خطوة من دول ظاهرة على الشاشة باسمها وثوانيها، مع شريط تقدّم للتنزيل.
 
 ### محتاج عنوان مونيرو
 مونيرو مش بتاخد عنوان Ethereum (اللي بيبدأ بـ 0x). العنوان لازم يبدأ بـ 4 (أو 8 لو عنوان فرعي). لو معندكش:
@@ -81,6 +81,11 @@ python3 panel.py
 | الهاشريت المطلوب للتعادل | ~2,550 H/s |
 
 جهاز مكتبي حديث بيوصل عادة 500–2000 H/s، وده برضه غالباً أقل من تكلفة الكهرباء. التطبيق مش بيحاول يقنعك بالعكس.
+
+### الزر حاسس إنه واقف أول مرة؟
+أول تشغيل بينزّل XMRig ويفك ضغطه، بيجهّز RandomX، وبعدها بيستنى اتصال البول — وده ممكن ياخد من ثواني لدقايق على نت بطيء.
+من أول ضغطة، اللوحة بتكتب اسم الخطوة اللي هي فيها وبتعدّ الثواني، وشريط التقدّم بيتحرك مع التنزيل. لو حصل خطأ حقيقي،
+اللوحة بتقوله بالعربي وبتقول تعمل إيه، ومش بتسيب الشاشة ساكتة.
 
 ---
 
@@ -114,7 +119,7 @@ than the sources on this page, so prefer a release build. The copy on `main` has
 the pinned commit (or use the link above), not the one in the branch head.
 1. Unzip anywhere - no installer, no admin rights, no Python on the machine.
 2. Double-click `ICTXMR.cmd`.
-3. The panel opens in your browser. Paste your address, press **Install XMRig**, then **Start**.
+3. The panel opens in your browser. Paste your address and press **Start**; the first start downloads XMRig by itself and shows each step.
 
 Inside: the app sources, the official CPython 3.12.8 embeddable amd64 runtime, and the launcher. XMRig is not bundled; it is
 downloaded on first run from the official release with its SHA-256 checked. Internet is needed the first time.
@@ -142,8 +147,9 @@ All four test files are offline. The same commands run in the `ci` workflow on e
 Python 3.8, 3.10 and 3.12. The full walkthrough, including how to check a downloaded package and how a release is cut,
 is in [docs/BUILD-AND-VERIFY.md](docs/BUILD-AND-VERIFY.md).
 
-First time: press **Install XMRig**. It downloads the official release from GitHub and checks its SHA-256 against the
-release's own SHA256SUMS before unpacking.
+First time: press **Start**. It downloads the official release of XMRig from GitHub, checks its SHA-256 against the
+release's own SHA256SUMS before unpacking, then starts the miner and waits for the pool - and every one of those steps
+is named on screen with its elapsed time, with a progress bar for the download.
 
 ### You need a Monero address
 Monero does not accept an Ethereum address (0x...). A Monero address starts with 4 (or 8 for a subaddress). If you do not
@@ -205,6 +211,10 @@ What this app does about it:
   CPU. Compare current against the 10-minute average and peak in the same card.
 - **"Network data is stale"**: the price or difficulty source did not answer; the panel keeps the last good values and
   says how old they are.
+- **The button feels stuck on the first start**: a first start downloads and unpacks XMRig, sets up RandomX and waits
+  for the pool, which can take from seconds to minutes on a slow line. From the moment you press it the panel names the
+  step it is on and counts the seconds, and the download has a progress bar. A real failure says so in Arabic and says
+  what to do about it; it never leaves the screen silent.
 
 ### Security: what is checked, and what is not
 
