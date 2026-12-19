@@ -30,6 +30,7 @@
       vLossDetail: 'قيمة التعدين {rev} في اليوم والكهرباء {cost}. محتاج هاشريت {be} (×{x} من جهازك) عشان توصل للتعادل.',
       vProfitDetail: 'قيمة التعدين {rev} والكهرباء {cost}. صافي {net} في اليوم.',
       srcLive: 'قياس حي من XMRig (متوسط 10 دقايق).',
+      src60: 'قياس حي من XMRig (متوسط الدقيقة).',
       srcNow: 'قياس حي من XMRig.',
       srcLast: 'المعدن متوقف — دي آخر قيمة مقاسة.',
       srcNone: 'لسه مفيش قياس.',
@@ -83,7 +84,7 @@
       vProfit: 'Net profit', vLoss: 'Net loss', perDayWord: 'per day',
       vLossDetail: 'Mining is worth {rev} per day and electricity costs {cost}. You would need about {be} (×{x} this machine) to break even.',
       vProfitDetail: 'Mining is worth {rev} and electricity costs {cost}. Net {net} per day.',
-      srcLive: 'Live from XMRig (10-minute average).', srcNow: 'Live from XMRig.',
+      srcLive: 'Live from XMRig (10-minute average).', src60: 'Live from XMRig (60-second average).', srcNow: 'Live from XMRig.',
       srcLast: 'Miner stopped — last measured value.', srcNone: 'Not measured yet.',
       earnBase: 'Based on {h} at the current network difficulty ({d}).',
       costMonth: 'Per month: {v}.', costMonthProfit: 'Per month: +{v}.',
@@ -222,7 +223,8 @@
     setText('hs-15m', hashrate(m.hashrate && m.hashrate['15m']));
     setText('hs-peak', hashrate(m.hashrate && m.hashrate.highest));
     setText('uptime', st === 'running' ? duration(m.uptime) : '—');
-    setText('hs-source', t((e.hashrate_source === 'live_avg_10m' || e.hashrate_source === 'live_avg_60s') ? 'srcLive'
+    setText('hs-source', t(e.hashrate_source === 'live_avg_10m' ? 'srcLive'
+      : e.hashrate_source === 'live_avg_60s' ? 'src60'
       : e.hashrate_source === 'live_now' ? 'srcNow'
       : e.hashrate_source === 'last_session' ? 'srcLast' : 'srcNone'));
 
@@ -248,7 +250,9 @@
     setText('xmr-week', xmr(e.xmr_week) + ' ' + t('xmrUnit'));
     setText('xmr-month', xmr(e.xmr_month) + ' ' + t('xmrUnit'));
     setText('usd-day', money(e.usd_day, 'USD'));
-    setText('egp-day', money(e.xmr_day && e.price_local ? e.xmr_day * (e.price_local || 0) : 0, 'EGP'));
+    // This row always reads EGP, so it must use the EGP price even when the
+    // electricity cost is set in dollars (price_local is dollars then).
+    setText('egp-day', money((e.xmr_day && net.price_egp) ? e.xmr_day * net.price_egp : 0, 'EGP'));
     setText('days-block', days(e.days_per_block));
     setText('earn-source', t('earnBase', { h: hashrate(e.hashrate), d: nf(net.difficulty || 0) }));
 
