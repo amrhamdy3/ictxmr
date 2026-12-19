@@ -15,7 +15,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from xmrpanel import cpu, network  # noqa: E402
+from xmrpanel import __version__, cpu, network, server  # noqa: E402
 
 
 class TestCpuinfoWithoutCoresLine(unittest.TestCase):
@@ -73,6 +73,13 @@ class TestDaemonList(unittest.TestCase):
     def test_every_node_is_https(self):
         for url in network.DAEMON_RPCS:
             self.assertTrue(url.startswith("https://"), url)
+
+
+class TestOneVersionNumber(unittest.TestCase):
+    def test_the_panel_reports_the_package_version(self):
+        """server.py carried its own VERSION literal, so a release bump had to
+        touch two files and the two could drift apart."""
+        self.assertEqual(server.VERSION, __version__)
 
 
 if __name__ == "__main__":
