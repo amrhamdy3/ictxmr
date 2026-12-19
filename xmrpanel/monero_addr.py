@@ -147,6 +147,24 @@ NETWORK_MAINNET = 18
 NETWORK_TESTNET = 53
 NETWORK_STAGENET = 24
 
+# The first byte of the payload, from Monero's cryptonote_config.h. Each network
+# has three: a standard address, an integrated one (which carries a payment id)
+# and a subaddress. Only the three standard bytes used to be recognised, so a
+# valid mainnet subaddress (42, the addresses that start with an 8) or an
+# integrated address (19) came back as network "unknown", and the panel refused
+# to mine to it even though the checksum was good.
+NETWORK_PREFIXES = {
+    18: ("mainnet", "standard"),
+    19: ("mainnet", "integrated"),
+    42: ("mainnet", "subaddress"),
+    53: ("testnet", "standard"),
+    54: ("testnet", "integrated"),
+    63: ("testnet", "subaddress"),
+    24: ("stagenet", "standard"),
+    25: ("stagenet", "integrated"),
+    36: ("stagenet", "subaddress"),
+}
+
 
 def encode_address(network_byte: int, spend_pub: bytes, view_pub: bytes) -> str:
     payload = bytes([network_byte]) + spend_pub + view_pub
@@ -183,9 +201,20 @@ def verify_address(address: str) -> dict:
         res["reason_ar"] = "فحص الـ checksum فشل: العنوان فيه غلطة أو مش عنوان مونيرو."
         return res
     net = payload[0]
-    networks = {NETWORK_MAINNET: "mainnet", NETWORK_TESTNET: "testnet", NETWORK_STAGENET: "stagenet"}
-    res["network"] = networks.get(net, "unknown")
-    res["kind"] = "integrated" if len(raw) == 77 else ("subaddress" if addr[0] == "8" else "standard")
+    if net not in NETWORK_PREFIXES:
+        res["reason_en"] = ("The checksum is valid, but this is not a Monero address: "
+                            "the first byte (%d) is not one Monero uses." % net)
+        res["reason_ar"] = ("الـ checksum سليم، لكن ده مش عنوان مونيرو: "
+                            "البايت الأول (%d) مش من بايتات مونيرو." % net)
+        return res
+    res["network"], prefix_kind = NETWORK_PREFIXES[net]
+    expected_bytes = 77 if prefix_kind == "integrated" else 69
+    if len(raw) != expected_bytes:
+        res["reason_en"] = ("Wrong length for this address type: %d bytes decoded, "
+                            "%d expected for a %s address." % (len(raw), expected_bytes, prefix_kind))
+        res["reason_ar"] = "طول العنوان مش مناسب لنوعه (%d بايت)." % len(raw)
+        return res
+    res["kind"] = prefix_kind
     res["valid"] = True
     if res["network"] != "mainnet":
         res["reason_en"] = "Valid, but this is a %s address, not mainnet." % res["network"]
