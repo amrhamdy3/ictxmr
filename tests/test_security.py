@@ -83,7 +83,7 @@ class TestDownloadTrustChain(unittest.TestCase):
             {"name": xmrig.asset_candidates()[0], "browser_download_url": "https://evil.example/x.zip"},
             {"name": "SHA256SUMS", "browser_download_url": "https://evil.example/SHA256SUMS"}]}
 
-        def fake_http(url, timeout=60):
+        def fake_http(url, timeout=60, progress=None):
             if url == xmrig.RELEASE_API:
                 return json.dumps(payload).encode()
             return b""
@@ -98,7 +98,7 @@ class TestDownloadTrustChain(unittest.TestCase):
             {"name": name, "browser_download_url": xmrig.TRUSTED_DOWNLOAD_PREFIXES[0] + "v9.9.9/" + name},
             {"name": "SHA256SUMS", "browser_download_url": xmrig.TRUSTED_DOWNLOAD_PREFIXES[0] + "v9.9.9/SHA256SUMS"}]}
 
-        def fake_http(url, timeout=60):
+        def fake_http(url, timeout=60, progress=None):
             if url == xmrig.RELEASE_API:
                 return json.dumps(payload).encode()
             if url.endswith("SHA256SUMS"):
