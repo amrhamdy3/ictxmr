@@ -461,9 +461,11 @@
       var s = state; if (!s) { return; }
       var chosen = (s.presets || []).filter(function (p) { return p.id === $('in-preset').value; })[0];
       if (chosen && chosen.host) {
+        // A pool that publishes a TLS port gets TLS, and the port that goes
+        // with it; picking a preset must not quietly drop the encryption.
         $('in-host').value = chosen.host;
-        $('in-port').value = chosen.port;
-        $('in-tls').checked = false;
+        $('in-tls').checked = !!chosen.tls_port;
+        $('in-port').value = chosen.tls_port || chosen.port;
       }
     });
 
