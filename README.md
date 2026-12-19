@@ -29,7 +29,7 @@ it earns less than the electricity.
 - لو التعدين مش مغطي الكهرباء، بتقولها بصراحة في أول الشاشة، بالأحمر، من غير ما تخبيها.
 
 ### ويندوز: نسخة بورتابول (64-بت)
-الملف المنشور موجود في GitHub Release بتاع `v1.0.1`، ونسخة أقدم محفوظة في الريبو في `ci/ICTXMR-tested.zip`: 11,144,921 بايت،
+الملف المنشور موجود في GitHub Release بتاع `v1.0.2`، ونسخة أقدم محفوظة في الريبو في `ci/ICTXMR-tested.zip`: 11,144,921 بايت،
 والـ SHA-256 بتاعه `e0bee2490d6055ef8a144c757d1cc57e3a830e143bb9ca8651ef743e559197b1`:
 <https://github.com/amrhamdy3/ictxmr/raw/3ffcda5c50b03277f744f4d9dc3a51c046c4fd0f/ci/ICTXMR-tested.zip>
 
@@ -96,7 +96,7 @@ A local Monero (XMR) mining panel, Arabic and English, wrapped around the offici
 - If mining does not cover electricity, the top of the window says so in plain words and in red.
 
 ### Windows: portable 64-bit build
-Builds are published from a tag. Push `v1.0.1` and the `portable` workflow builds the package on Linux and Windows,
+Builds are published from a tag. Push `v1.0.2` and the `portable` workflow builds the package on Linux and Windows,
 checks that both builds have the same content hash, runs a Windows launch smoke on the archive it is about to publish,
 and attaches that archive plus `SHA256SUMS` to the GitHub Release for the tag. Nothing is committed back into the
 repository, and no release is published if any of those checks fails.
