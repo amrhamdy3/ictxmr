@@ -46,8 +46,18 @@
       <button id="btn-start" class="primary big-btn" type="button" data-i18n="start">تشغيل التعدين</button>
       <button id="btn-stop" class="danger big-btn" type="button" data-i18n="stop">إيقاف</button>
     </div>
+    <div id="progress" class="progress" hidden>
+      <div class="progress-head">
+        <span class="spinner" id="progress-spinner"></span>
+        <span id="progress-stage"></span>
+        <span class="progress-time" id="progress-time"></span>
+      </div>
+      <div class="bar" id="progress-bar-wrap"><i id="progress-bar"></i></div>
+      <p class="hint" id="progress-detail"></p>
+    </div>
     <p class="state-line" id="state-line"></p>
     <p class="hint" id="setup-msg"></p>
+    <p class="hint" id="btn-hint"></p>
     <p class="hint" id="wallet-summary" hidden></p>
   </section>
 
@@ -163,4 +173,4 @@
 </main>
 <script src="/static/app.js"></script>
 </body>
-        </html>
+</html>
