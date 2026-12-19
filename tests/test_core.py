@@ -79,6 +79,13 @@ class TestAddress(unittest.TestCase):
         res = monero_addr.verify_address("0x71C7656EC7ab88b098defB751B7401B5f6d8976F")
         self.assertFalse(res["valid"])
 
+    def test_malformed_address_gets_a_sentence(self):
+        """The base58 decoder's own message used to be shown to the user."""
+        res = monero_addr.verify_address("4xyz")
+        self.assertFalse(res["valid"])
+        self.assertNotIn("base58", res["reason_en"])
+        self.assertGreater(len(res["reason_en"]), 40)
+
     def test_empty(self):
         self.assertFalse(monero_addr.verify_address("")["valid"])
 
