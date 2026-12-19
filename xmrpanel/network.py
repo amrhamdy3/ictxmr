@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -101,6 +102,8 @@ class NetworkClient:
         self.ttl = ttl
         self.timeout = timeout
         self._data = None
+        self._lock = threading.Lock()
+        self._refreshing = False
 
     def _load_cache(self):
         try:
@@ -148,6 +151,52 @@ class NetworkClient:
         return {"ok": False, "stale": True, "errors": errors or ["no data"],
                 "difficulty": 0.0, "reward": 0.0, "price_usd": 0.0, "price_egp": 0.0,
                 "height": 0, "net_hashrate": 0.0, "age_seconds": None, "sources": []}
+
+    # -- non-blocking access -------------------------------------------
+    def cached(self) -> dict:
+        """What we already know, without ever touching the network.
+
+        The panel answers /api/state on the browser's polling thread. Fetching
+        from four public endpoints there froze the whole page for as long as
+        the slowest source took to time out (16 seconds with both Monero
+        daemon nodes unreachable), which is indistinguishable from a dead UI.
+        """
+        now = time.time()
+        data = self._data
+        if not data:
+            data = self._load_cache()
+            if data:
+                self._data = data
+        if data:
+            return self._snapshot(data, now)
+        return {"ok": False, "stale": True, "errors": ["no data yet"],
+                "difficulty": 0.0, "reward": 0.0, "price_usd": 0.0, "price_egp": 0.0,
+                "height": 0, "net_hashrate": 0.0, "age_seconds": None, "sources": []}
+
+    def refresh_async(self) -> bool:
+        """Fetch in the background if the data is older than the TTL.
+
+        Returns True when a refresh is running after this call, so a caller can
+        tell "fresh" from "asked for fresh".
+        """
+        now = time.time()
+        with self._lock:
+            if self._refreshing:
+                return True
+            if self._data and now - float(self._data.get("fetched_at") or 0) < self.ttl:
+                return False
+            self._refreshing = True
+        threading.Thread(target=self._refresh, daemon=True).start()
+        return True
+
+    def _refresh(self) -> None:
+        try:
+            self.get(force=True)
+        except Exception:  # noqa: BLE001 - a background refresh never raises
+            pass
+        finally:
+            with self._lock:
+                self._refreshing = False
 
     def _snapshot(self, data: dict, now: float) -> dict:
         diff = float(data.get("difficulty") or 0)
