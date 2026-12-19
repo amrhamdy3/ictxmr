@@ -187,9 +187,14 @@ def verify_address(address: str) -> dict:
         return res
     try:
         raw = b58decode(addr)
-    except ValueError as exc:
-        res["reason_en"] = str(exc)
-        res["reason_ar"] = "العنوان غير صالح."
+    except ValueError:
+        # The decoder's own message ("invalid base58 block length 4") means
+        # nothing to the person who mistyped an address, so it stays out of the
+        # response and out of the panel.
+        res["reason_en"] = ("This is not a readable Monero address. Check the length, "
+                            "and copy the whole address again from your wallet.")
+        res["reason_ar"] = ("ده مش عنوان مونيرو مقروء. راجع طوله وانسخ العنوان كامل "
+                            "تاني من المحفظة.")
         return res
     if len(raw) not in (69, 77):
         res["reason_en"] = "Wrong length (%d bytes decoded; expected 69 for standard/subaddress, 77 for integrated)." % len(raw)
