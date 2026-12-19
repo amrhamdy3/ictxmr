@@ -18,10 +18,10 @@ cd ictxmr
 Four files, all plain `unittest`, all offline:
 
 ```sh
-python3 tests/test_core.py        # 15 tests: address checksum, earnings maths, thread recommendation
-python3 tests/test_security.py    # 17 tests: archive safety, XMRig download trust chain, the local HTTP server
+python3 tests/test_core.py        # 19 tests: address checksum, earnings maths, thread recommendation
+python3 tests/test_security.py    # 18 tests: archive safety, XMRig download trust chain, the local HTTP server
 python3 tests/test_regressions.py #  6 tests: defects that were found and fixed (see the bottom of this page)
-python3 tests/test_packaging.py   # 11 tests: the package manifest, the content hash and the verifier
+python3 tests/test_packaging.py   # 14 tests: the package manifest, the content hash and the verifier
 ```
 
 Each prints `OK` and a test count on success. The same four commands are what
@@ -86,10 +86,10 @@ claim. The archive hash is the value you check a download against.
 sha256sum -c SHA256SUMS          # macOS: shasum -a 256 -c SHA256SUMS
 
 # 2. the archive's contents match what the package says it contains
-python3 tools/build_windows_portable.py --verify-zip dist/ICTXMR-1.0.0-windows-x64-portable.zip
+python3 tools/build_windows_portable.py --verify-zip dist/ICTXMR-1.0.1-windows-x64-portable.zip
 
 # 3. optionally pin the content hash you expect
-python3 tools/build_windows_portable.py --verify-zip dist/ICTXMR-1.0.0-windows-x64-portable.zip \
+python3 tools/build_windows_portable.py --verify-zip dist/ICTXMR-1.0.1-windows-x64-portable.zip \
     --expect-content-sha256 <the content_sha256 from BUILD-INFO.txt or the release notes>
 ```
 
@@ -98,7 +98,7 @@ the value recorded inside that same archive. It exits 0 when they match and 1
 when they do not. You can read `BUILD-INFO.txt` without unzipping:
 
 ```sh
-unzip -p dist/ICTXMR-1.0.0-windows-x64-portable.zip ICTXMR/BUILD-INFO.txt | head -20
+unzip -p dist/ICTXMR-1.0.1-windows-x64-portable.zip ICTXMR/BUILD-INFO.txt | head -20
 ```
 
 Step 2 on its own proves the archive is internally consistent. It does not
@@ -108,11 +108,13 @@ what does that.
 
 ## 7. Publish a release
 
-Releases are cut from a tag, never by hand:
+Releases are cut from a tag, never by hand. The tag names the release, and the
+archive inside it is named after the version in `xmrpanel/__init__.py`, so bump
+that first:
 
 ```sh
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.0.2
+git push origin v1.0.2
 ```
 
 The `portable` workflow then builds the package on Linux and Windows, checks
