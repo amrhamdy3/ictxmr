@@ -24,6 +24,13 @@
       privacy: 'محفظتك مش بتطلع من الجهاز. اللوحة بتشتغل على 127.0.0.1 بس، والتعدين بيروح للبول اللي انت مختاره.',
       disclaimer: 'الأرقام تقديرية على المدى الطويل؛ على هاشريت صغير ممكن تعدي أيام من غير سهم مقبول، وده طبيعي.',
       statusRunning: 'شغال', statusStopped: 'متوقف', statusStarting: 'بيبدأ', statusExited: 'قفل',
+      statusPreparing: 'بيتجهّز', statusDownloading: 'بننزّل', statusConnecting: 'بيتصل', statusFailed: 'فشل',
+      workingFor: 'شغال من {t}', downloadOf: '{d} من {t}',
+      slowDownload: 'التنزيل بياخد وقت على حسب سرعة النت. سيب اللوحة مفتوحة، هي كمّل لوحده.',
+      slowStart: 'البدء الأول بياخد وقت (تجهيز RandomX واتصال البول). استنى شوية، مفيش حاجة واقفة.',
+      failedHint: 'ده مش بطء، ده سبب حقيقي — صلّحه وجرّب تاني.',
+      reasonConsent: 'علّم على مربع الموافقة فوق عشان الزر يشتغل.',
+      reasonWorking: 'مستني الخطوات اللي فوق تخلص.',
       vNoData: 'لسه مفيش قياس هاشريت',
       vNoDataDetail: 'دوس تشغيل التعدين، وبعد دقيقتين الأرقام هنا هتبقى حقيقية من جهازك.',
       vProfit: 'ربح صافي', vLoss: 'خسارة صافية', perDayWord: 'في اليوم',
@@ -79,6 +86,13 @@
       privacy: 'Your wallet stays on this machine. The panel listens on 127.0.0.1 only and mines to the pool you choose.',
       disclaimer: 'All figures are long-run averages; at low hashrate you can go days without an accepted share, and that is normal.',
       statusRunning: 'Running', statusStopped: 'Stopped', statusStarting: 'Starting', statusExited: 'Exited',
+      statusPreparing: 'Preparing', statusDownloading: 'Downloading', statusConnecting: 'Connecting', statusFailed: 'Failed',
+      workingFor: 'working for {t}', downloadOf: '{d} of {t}',
+      slowDownload: 'The download takes as long as your connection needs. Keep the panel open; it carries on by itself.',
+      slowStart: 'A first start takes a while (RandomX setup and the pool handshake). Nothing is stuck.',
+      failedHint: 'That is a real failure, not slowness. Fix it and press Start again.',
+      reasonConsent: 'Tick the consent box above to enable this button.',
+      reasonWorking: 'Waiting for the steps above to finish.',
       vNoData: 'No hashrate measured yet',
       vNoDataDetail: 'Press Start; after two minutes these numbers come from your machine.',
       vProfit: 'Net profit', vLoss: 'Net loss', perDayWord: 'per day',
@@ -205,10 +219,18 @@
   function render(s) {
     state = s;
     var m = s.miner || {}, e = s.earnings || {}, net = s.network || {}, cfg = s.config || {};
+    var job = s.start_job || {};
     var st = m.state || 'stopped';
+    var chip = st;
+    if (job.active) {
+      chip = job.stage === 'connecting' ? 'connecting'
+        : job.stage === 'downloading' ? 'downloading' : 'preparing';
+    }
+    else if (job.stage === 'failed' && st !== 'running') { chip = 'failed'; }
     var pill = $('status-pill');
-    pill.className = 'pill ' + st;
-    pill.textContent = t('status' + st.charAt(0).toUpperCase() + st.slice(1));
+    pill.className = 'pill ' + chip;
+    pill.textContent = t('status' + chip.charAt(0).toUpperCase() + chip.slice(1));
+    renderProgress(job);
 
     var consentRow = $('consent-row');
     if (consentRow) { consentRow.hidden = !!cfg.consent_given; }
@@ -239,7 +261,18 @@
     setText('sh-last', ls.accepted !== undefined ? t('lastSessionFmt', { n: ls.accepted }) : '—');
 
     var line = $('state-line');
-    if (st === 'starting') { line.textContent = t('connecting'); line.className = 'state-line warn'; }
+    if (job.active) {
+      // The step the start is on right now, not a generic "starting".
+      line.textContent = (job.stage_text && (job.stage_text[lang] || job.stage_text.en)) || t('starting');
+      line.className = 'state-line warn';
+    } else if (job.stage === 'failed' && job.error) {
+      line.textContent = errText(job.error);
+      line.className = 'state-line bad';
+    } else if (m.error && (st === 'exited' || st === 'starting')) {
+      // XMRig died or its API stopped answering: that used to be invisible.
+      line.textContent = errText(m.error);
+      line.className = 'state-line bad';
+    } else if (st === 'starting') { line.textContent = t('connecting'); line.className = 'state-line warn'; }
     else if (st === 'running') {
       if ((sh.accepted || 0) > 0) { line.textContent = t('workingOk'); line.className = 'state-line ok'; }
       else if (eta) { line.textContent = t('waitingShare', { t: secs(eta) }); line.className = 'state-line warn'; }
@@ -326,11 +359,63 @@
 
   function updateButtons() {
     var s = state; if (!s) { return; }
+    var job = s.start_job || {};
+    var working = !!job.active;
     var running = s.miner && (s.miner.state === 'running' || s.miner.state === 'starting');
     var needsConsent = !(s.config && s.config.consent_given);
     var consentOk = !needsConsent || ($('in-consent') && $('in-consent').checked);
-    $('btn-start').disabled = busy || running || !(s.binary && s.binary.found) || !consentOk;
-    $('btn-stop').disabled = busy || !running;
+    // XMRig missing is no longer a reason to disable Start: pressing it now
+    // downloads the miner and shows the download. A disabled button that never
+    // explains itself is what made this look broken.
+    $('btn-start').disabled = busy || working || running || !consentOk;
+    $('btn-stop').disabled = busy || (!running && !working);
+    var reason = '';
+    if (!consentOk) { reason = t('reasonConsent'); }
+    setText('btn-hint', reason);
+  }
+
+  function mb(n) {
+    if (!n || !isFinite(n)) { return '—'; }
+    return (n / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
+  function renderProgress(job) {
+    var box = $('progress');
+    if (!box) { return; }
+    var show = !!(job && (job.active || job.stage === 'failed'));
+    box.hidden = !show;
+    // The progress block carries the message while it is up; repeating it in
+    // the state line underneath only makes the panel look broken twice.
+    var line = $('state-line');
+    if (line) { line.hidden = show; }
+    if (!show) { return; }
+    var failed = job.stage === 'failed';
+    box.className = 'progress' + (failed ? ' failed' : '');
+    setText('progress-stage', (job.stage_text && (job.stage_text[lang] || job.stage_text.en)) || '');
+    var spinner = $('progress-spinner');
+    if (spinner) { spinner.hidden = !job.active; }
+    var wrap = $('progress-bar-wrap'), bar = $('progress-bar'), d = job.download || {};
+    wrap.hidden = false;
+    if (d.total > 0 && (job.stage === 'downloading' || failed)) {
+      wrap.className = 'bar';
+      bar.style.width = Math.max(2, Math.min(100, Math.round(100 * d.done / d.total))) + '%';
+      setText('progress-time', t('downloadOf', { d: mb(d.done), t: mb(d.total) }));
+    } else if (job.active) {
+      wrap.className = 'bar indeterminate'; bar.style.width = '';
+      setText('progress-time', job.elapsed ? t('workingFor', { t: secs(job.elapsed) }) : '');
+    } else if (failed) {
+      wrap.hidden = true;
+      setText('progress-time', '');
+    } else {
+      wrap.className = 'bar'; bar.style.width = '';
+      setText('progress-time', '');
+    }
+    var detail = '';
+    if (failed) { detail = errText(job.error) + ' ' + t('failedHint'); }
+    else if (job.slow) { detail = (job.stage === 'downloading') ? t('slowDownload') : t('slowStart'); }
+    else if (job.note) { detail = errText(job.note); }
+    setText('progress-detail', detail);
+    $('progress-detail').className = 'hint' + (failed ? ' err' : '');
   }
 
   function drawSpark(points) {
@@ -424,8 +509,10 @@
     });
 
     $('btn-install').addEventListener('click', function () {
-      withBusy(function () { return api('/api/install', {}); }, t('installing'))
-        .then(function (res) { if (res && res.ok) { setMsg(t('installed', { v: (res.result && res.result.version) || '?' }), 'ok'); } });
+      // The install runs in the background and reports through the same steps
+      // block as a start, so the button answers at once.
+      withBusy(function () { return api('/api/install', {}); }, '')
+        .then(function (res) { if (res && res.ok) { setMsg('', ''); } });
     });
 
     $('btn-start').addEventListener('click', function () {
@@ -440,7 +527,15 @@
           if (res && res.ok === false) { return res; }
           return api('/api/miner/start', { consent: true });
         });
-      }, t('starting')).then(function (res) { if (res && res.ok) { setMsg(t('started'), 'ok'); } });
+      }, '').then(function (res) {
+        if (!res) { return; }
+        if (res.ok) {
+          // The steps block above is the progress now; a second "starting" line
+          // would only compete with it.
+          setMsg('', '');
+          if (res.state) { render(res.state); }
+        }
+      });
     });
 
     $('btn-stop').addEventListener('click', function () {
@@ -486,6 +581,11 @@
   $('in-consent').addEventListener('change', updateButtons);
   applyLang();
   bind();
+  // Poll faster while a start is working, so every step shows up as it happens.
+  function loop() {
+    var wait = (state && state.start_job && state.start_job.active) ? 1000 : 3000;
+    setTimeout(function () { poll(); loop(); }, wait);
+  }
   poll();
-  setInterval(poll, 3000);
+  loop();
 })();
