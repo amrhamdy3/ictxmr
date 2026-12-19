@@ -64,7 +64,17 @@ def main() -> int:
     print("config ok:", cfg.get("ok"), cfg.get("error") or "")
 
     started = _call(base, token, "/api/miner/start", {})
-    print("start:", started.get("ok"), started.get("error") or started.get("pid"))
+    print("start:", started.get("ok"), started.get("error") or (started.get("job") or {}).get("stage"))
+    # The start answers at once and does the slow part on its own thread; wait
+    # until it leaves the "preparing/downloading/starting/connecting" steps.
+    deadline = time.time() + 180
+    while time.time() < deadline:
+        job = _call(base, token, "/api/state")["start_job"]
+        if not job["active"]:
+            print("start finished:", job["stage"], job.get("error") or job.get("note") or "")
+            break
+        print("  step:", job["stage"], "%.1fs" % job["elapsed"], flush=True)
+        time.sleep(2)
 
     samples = []
     t0 = time.time()
