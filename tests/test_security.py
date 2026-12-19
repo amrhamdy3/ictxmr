@@ -148,6 +148,13 @@ class TestLocalServer(unittest.TestCase):
         os.makedirs(os.path.join(cls.tmp, "data"))
         cls.panel = srv.Panel(cls.tmp, port=0)
         cls.panel.miner.cleanup_orphan()
+        # The panel fetches difficulty and price on every state read. Stub that
+        # out so this file stays offline and does not depend on three public
+        # services answering.
+        cls.panel.network.get = lambda force=False: {
+            "ok": True, "stale": False, "age_seconds": 0, "errors": [], "sources": [],
+            "difficulty": 687e9, "height": 3000000, "reward": 0.6,
+            "price_usd": 333.0, "price_egp": 18100.0, "net_hashrate": 687e9 / 120.0}
         cls.httpd = srv.make_server(cls.panel, "127.0.0.1", 0,
                                     os.path.join(ROOT, "xmrpanel", "web"))
         cls.port = cls.httpd.server_address[1]
@@ -217,6 +224,26 @@ class TestLocalServer(unittest.TestCase):
         self.assertFalse(res["ok"])
         self.assertTrue(res.get("needs_consent"))
         self.assertFalse(self.panel.store.data.get("consent_given"))
+
+    def test_ipv6_loopback_is_bound_when_available(self):
+        """panel.py accepts --host ::1, and the server used to die on it with a
+        gaierror because the default socket family is IPv4."""
+        try:
+            probe = srv.make_server(self.panel, "::1", 0, os.path.join(ROOT, "xmrpanel", "web"))
+        except OSError as exc:
+            self.skipTest("no IPv6 loopback on this machine: %s" % exc)
+        threading.Thread(target=probe.serve_forever, daemon=True).start()
+        try:
+            port = probe.server_address[1]
+            conn = http.client.HTTPConnection("::1", port, timeout=10)
+            conn.request("GET", "/", headers={"Host": "[::1]:%d" % port})
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 200)
+            self.assertIn(b"ICTXMR", resp.read())
+            conn.close()
+        finally:
+            probe.shutdown()
+            probe.server_close()
 
 
 class TestNoSecretsInRelease(unittest.TestCase):
