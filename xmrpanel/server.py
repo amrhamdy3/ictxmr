@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import socket
 import threading
 import time
 import urllib.parse
@@ -487,7 +488,14 @@ class Handler(BaseHTTPRequestHandler):
 def make_server(panel: Panel, host: str, port: int, web_dir: str) -> ThreadingHTTPServer:
     handler = type("BoundHandler", (Handler,), {"panel": panel, "web_dir": web_dir,
                                                 "allowed_hosts": set(), "allowed_origins": set()})
-    httpd = ThreadingHTTPServer((host, port), handler)
+    server_class = ThreadingHTTPServer
+    if ":" in host:
+        # A literal IPv6 address (::1) needs an AF_INET6 socket. The default
+        # AF_INET server refuses it with a gaierror, which used to end the
+        # process right after the panel printed its link.
+        server_class = type("IPv6ThreadingHTTPServer", (ThreadingHTTPServer,),
+                            {"address_family": socket.AF_INET6})
+    httpd = server_class((host, port), handler)
     # The bound port is only known after binding (port 0 means "pick one"), and
     # the Host/Origin allow-lists must match the port actually in use.
     bound = httpd.server_address[1]
