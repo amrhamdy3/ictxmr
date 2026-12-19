@@ -12,6 +12,7 @@ import webbrowser
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from . import __version__ as VERSION
 from . import cpu as cpu_mod
 from . import earnings as earn_mod
 from . import monero_addr
@@ -19,7 +20,6 @@ from .config import POOL_PRESETS, Store, mask_wallet
 from .network import NetworkClient
 from .xmrig import Miner, binary_version, find_binary, install
 
-VERSION = "1.0.1"
 SAMPLE_INTERVAL = 3.0
 AVG_WINDOW = 600.0
 
