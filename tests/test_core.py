@@ -14,19 +14,64 @@ sys.path.insert(0, ROOT)
 
 from xmrpanel import cpu, earnings, monero_addr  # noqa: E402
 
+# A standard mainnet address, generated with monero-python's
+# Seed().public_address(): 95 characters, network byte 18. It is the only real
+# address in the tree; tests/test_security.py fails if another one appears.
+GOOD_ADDRESS = "47ymSF3qh6a31af29gc1VwDtpRXurNqjy6aCTmkCkb5sGSsAqsxCNuaZgxNpAxio5zBR13VWnaF9HYo9FPJz2P7mQ8jtW5W"
+
+
+def with_prefix(address: str, prefix: int, payment_id: bytes = b"") -> str:
+    """The same public keys under another network prefix, re-checksummed.
+
+    This is how the address types differ at the byte level: the first byte says
+    mainnet/testnet/stagenet and standard/integrated/subaddress, and the last
+    four are the checksum of everything before them.
+    """
+    payload = bytes([prefix]) + monero_addr.b58decode(address)[1:-4] + payment_id
+    return monero_addr.b58encode(payload + monero_addr.keccak_256(payload)[:4])
+
 
 class TestAddress(unittest.TestCase):
     def test_known_good_address(self):
         # Generated with monero-python's Seed().public_address(); a standard
         # mainnet address, 95 characters, network byte 18.
-        addr = "47ymSF3qh6a31af29gc1VwDtpRXurNqjy6aCTmkCkb5sGSsAqsxCNuaZgxNpAxio5zBR13VWnaF9HYo9FPJz2P7mQ8jtW5W"
-        res = monero_addr.verify_address(addr)
+        res = monero_addr.verify_address(GOOD_ADDRESS)
         self.assertTrue(res["valid"])
         self.assertEqual(res["network"], "mainnet")
         self.assertEqual(res["kind"], "standard")
 
+    def test_mainnet_subaddress_is_mainnet(self):
+        """A subaddress (prefix 42, so it starts with an 8) is an ordinary
+        place to mine to. It used to decode as network "unknown", so the panel
+        told the user their valid subaddress was not a mainnet address."""
+        addr = with_prefix(GOOD_ADDRESS, 42)
+        self.assertEqual(addr[0], "8")
+        res = monero_addr.verify_address(addr)
+        self.assertTrue(res["valid"])
+        self.assertEqual(res["network"], "mainnet")
+        self.assertEqual(res["kind"], "subaddress")
+        self.assertIn("mainnet", res["reason_en"])
+
+    def test_mainnet_integrated_address_is_mainnet(self):
+        addr = with_prefix(GOOD_ADDRESS, 19, payment_id=b"\x00" * 8)
+        res = monero_addr.verify_address(addr)
+        self.assertTrue(res["valid"])
+        self.assertEqual(res["network"], "mainnet")
+        self.assertEqual(res["kind"], "integrated")
+
+    def test_testnet_address_says_testnet(self):
+        res = monero_addr.verify_address(with_prefix(GOOD_ADDRESS, 53))
+        self.assertTrue(res["valid"])
+        self.assertEqual(res["network"], "testnet")
+        self.assertIn("testnet", res["reason_en"])
+
+    def test_prefix_monero_does_not_use_is_refused(self):
+        res = monero_addr.verify_address(with_prefix(GOOD_ADDRESS, 7))
+        self.assertFalse(res["valid"])
+        self.assertIn("not a Monero address", res["reason_en"])
+
     def test_typo_is_caught(self):
-        addr = "47ymSF3qh6a31af29gc1VwDtpRXurNqjy6aCTmkCkb5sGSsAqsxCNuaZgxNpAxio5zBR13VWnaF9HYo9FPJz2P7mQ8jtW5W"
+        addr = GOOD_ADDRESS
         res = monero_addr.verify_address(addr[:-1] + ("X" if addr[-1] != "X" else "Y"))
         self.assertFalse(res["valid"])
 
