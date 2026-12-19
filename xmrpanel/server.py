@@ -23,6 +23,131 @@ from .xmrig import Miner, binary_version, find_binary, install
 SAMPLE_INTERVAL = 3.0
 AVG_WINDOW = 600.0
 
+# Every step a start can be in, in both languages. The panel shows the one it is
+# in right now: a first start downloads and unpacks XMRig before anything can
+# hash, and that used to happen with no sign of it on screen.
+STAGE_TEXT = {
+    "idle": {"en": "Ready.", "ar": "جاهز."},
+    "preparing": {"en": "Checking the address, the pool and the settings…",
+                  "ar": "بنتأكد من العنوان والبول والإعدادات…"},
+    "downloading": {"en": "Downloading XMRig from the official release…",
+                    "ar": "بننزّل XMRig من الإصدار الرسمي…"},
+    "verifying": {"en": "Checking the download against the release SHA-256…",
+                  "ar": "بنتأكد من الملف اللي اتنزّل بالـ SHA-256 بتاع الإصدار…"},
+    "unpacking": {"en": "Unpacking XMRig…", "ar": "بنفك ضغط XMRig…"},
+    "starting": {"en": "Starting XMRig…", "ar": "بنشغّل XMRig…"},
+    "connecting": {"en": "Waiting for the pool connection…", "ar": "بنسنى الاتصال بالبول…"},
+    "running": {"en": "Mining.", "ar": "التعدين شغال."},
+    "failed": {"en": "The last attempt failed.", "ar": "آخر محاولة فشلت."},
+}
+
+
+class StartJob:
+    """One start (or install) attempt and the step it is on right now.
+
+    The work runs on its own thread so the button press answers at once and the
+    panel keeps polling; every step is published through /api/state, so a slow
+    first start shows progress instead of a button that looks dead. A failure
+    always ends with a message in both languages, never with silence.
+    """
+
+    SLOW_AFTER = 6.0  # seconds on one step before the panel says it is still working
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.mode = None
+        self.active = False
+        self.stage = "idle"
+        self.started_at = None
+        self.stage_started_at = None
+        self.finished_at = None
+        self.download = {"done": 0, "total": 0, "asset": None}
+        self.error = None
+        self.ok = None
+        self.note = None
+
+    def begin(self, mode: str) -> bool:
+        with self.lock:
+            if self.active:
+                return False
+            self.mode = mode
+            self.active = True
+            self.stage = "preparing"
+            self.started_at = time.time()
+            self.stage_started_at = self.started_at
+            self.finished_at = None
+            self.download = {"done": 0, "total": 0, "asset": None}
+            self.error = None
+            self.ok = None
+            self.note = None
+            return True
+
+    def set_stage(self, stage: str, asset: str | None = None) -> None:
+        with self.lock:
+            if not self.active:
+                return
+            if stage != self.stage:
+                self.stage = stage
+                self.stage_started_at = time.time()
+            if asset:
+                self.download["asset"] = asset
+
+    def set_download(self, done: int, total: int) -> None:
+        with self.lock:
+            self.download = {"done": int(done), "total": int(total),
+                             "asset": self.download.get("asset")}
+
+    def fail(self, error) -> None:
+        with self.lock:
+            if not isinstance(error, dict):
+                error = {"en": str(error), "ar": str(error)}
+            self.error = {"en": error.get("en") or "The start failed.",
+                          "ar": error.get("ar") or "التشغيل فشل."}
+            self.stage = "failed"
+            self.ok = False
+            self.active = False
+            self.finished_at = time.time()
+
+    def finish(self, note=None) -> None:
+        with self.lock:
+            self.stage = "running" if self.mode == "start" else "idle"
+            self.ok = True
+            self.active = False
+            self.finished_at = time.time()
+            self.note = note
+
+    def cancel(self) -> None:
+        """The user stopped the miner while a job was still running."""
+        with self.lock:
+            if not self.active:
+                return
+            self.active = False
+            self.stage = "idle"
+            self.ok = None
+            self.note = None
+            self.finished_at = time.time()
+
+    def as_dict(self) -> dict:
+        now = time.time()
+        with self.lock:
+            stage = self.stage
+            elapsed = round(now - self.started_at, 1) if self.started_at else 0.0
+            stage_elapsed = round(now - self.stage_started_at, 1) if (self.active and self.stage_started_at) else 0.0
+            return {
+                "mode": self.mode,
+                "active": self.active,
+                "stage": stage,
+                "stage_text": dict(STAGE_TEXT.get(stage, STAGE_TEXT["idle"])),
+                "elapsed": max(0.0, elapsed),
+                "stage_elapsed": max(0.0, stage_elapsed),
+                "slow": bool(self.active and stage_elapsed >= self.SLOW_AFTER),
+                "download": dict(self.download),
+                "error": self.error,
+                "ok": self.ok,
+                "note": self.note,
+                "finished_at": self.finished_at,
+            }
+
 
 class Panel:
     def __init__(self, root: str, host: str = "127.0.0.1", port: int = 8787):
@@ -41,6 +166,8 @@ class Panel:
         self.host = host
         self.port = port
         self.install_state = {"running": False, "ok": None, "message": None}
+        self.job = StartJob()
+        self._job_thread = None
         self._stop = threading.Event()
         self._net_thread = threading.Thread(target=self._warm_network, daemon=True)
 
@@ -172,7 +299,10 @@ class Panel:
         rec = self.recommend
         threads = int(cfg.get("threads") or rec["threads"])
         miner_state = self.miner.status()
-        net = self.network.get()
+        # Never wait on the public endpoints here: this runs on the browser's
+        # polling thread, and a slow source used to freeze the whole page.
+        net = self.network.cached()
+        self.network.refresh_async()
         hashrate, source = self.hashrate_for_math(miner_state)
         elec = cfg.get("electricity") or {}
         money = earn_mod.project(
@@ -227,6 +357,7 @@ class Panel:
             "binary": {"found": bool(binary), "path": binary,
                        "version": binary_version(binary) if binary else None},
             "install": self.install_state,
+            "start_job": self.job.as_dict(),
             "log": self.miner.log_tail(30),
         }
 
@@ -288,6 +419,19 @@ class Panel:
         return {"ok": True}
 
     def start_miner(self, consent: bool = False) -> dict:
+        """Start synchronously. Kept for tests and for --check style callers;
+        the panel itself uses begin_start so the button answers at once."""
+        ready = self._start_ready(consent)
+        if not ready["ok"]:
+            return ready
+        return self.miner.start(*ready["args"])
+
+    def _start_ready(self, consent: bool = False) -> dict:
+        """Everything that can be checked without waiting: consent, wallet, pool.
+
+        These answers are immediate on purpose - a typo in the address should
+        never look like a slow start.
+        """
         if not self.store.data.get("consent_given"):
             if not consent:
                 return {"ok": False, "needs_consent": True, "error": {
@@ -295,22 +439,145 @@ class Panel:
                     "ar": "التعدين مش بيبدأ غير لما توافق. علّم على المربع الأول."}}
             self.store.update({"consent_given": True, "consent_at": time.time()})
         cfg = self.store.data
-        binary = find_binary(self.root)
-        if not binary:
-            return {"ok": False, "error": {"en": "XMRig is not installed yet.", "ar": "XMRig لسه مش متسطّب."}}
         wallet = (cfg.get("wallet") or "").strip()
+        if not wallet:
+            return {"ok": False, "error": {
+                "en": "Enter your Monero wallet address first.",
+                "ar": "حط عنوان محفظة مونيرو الأول."}}
         check = monero_addr.verify_address(wallet)
         if not check["valid"]:
             return {"ok": False, "error": {"en": check["reason_en"], "ar": check["reason_ar"]}}
         if check["network"] != "mainnet":
-            return {"ok": False, "error": {"en": "This is not a mainnet address.", "ar": "ده مش عنوان الشبكة الرئيسية."}}
+            return {"ok": False, "error": {"en": "This is not a mainnet address.",
+                                            "ar": "ده مش عنوان الشبكة الرئيسية."}}
         pool = cfg.get("pool") or {}
+        host = str(pool.get("host") or "").strip()
+        try:
+            port = int(pool.get("port") or 0)
+        except (TypeError, ValueError):
+            port = 0
+        if not host or not (0 < port < 65536):
+            return {"ok": False, "error": {
+                "en": "The pool address or port is not valid. Check them under Advanced settings.",
+                "ar": "عنوان البول أو البورت غير صالح. راجعهم في الإعدادات المتقدمة."}}
         threads = int(cfg.get("threads") or self.recommend["threads"])
+        return {"ok": True, "args": (host, port, bool(pool.get("tls")), wallet,
+                                      cfg.get("worker") or "", threads)}
+
+    def begin_start(self, consent: bool = False) -> dict:
+        """Answer the click now, do the slow part on a thread, show every step."""
+        if self.job.active:
+            return {"ok": False, "error": {
+                "en": "A start is already in progress. Watch the steps above.",
+                "ar": "فيه تشغيل شغال بالفعل. تابع الخطوات فوق."}}
+        ready = self._start_ready(consent)
+        if not ready["ok"]:
+            return ready
+        host, port, tls, wallet, worker, threads = ready["args"]
+        self.job.begin("start")
         self.history.clear()
-        return self.miner.start(binary, pool.get("host"), int(pool.get("port") or 3333),
-                                bool(pool.get("tls")), wallet, cfg.get("worker") or "", threads)
+        self._job_thread = threading.Thread(
+            target=self._run_start, args=(host, port, tls, wallet, worker, threads), daemon=True)
+        self._job_thread.start()
+        return {"ok": True, "job": self.job.as_dict()}
+
+    def _download_progress(self, done: int, total: int) -> None:
+        self.job.set_download(done, total)
+
+    def _install_stage(self, stage: str) -> None:
+        self.job.set_stage(stage)
+
+    def _run_start(self, host: str, port: int, tls: bool, wallet: str,
+                   worker: str, threads: int) -> None:
+        try:
+            self.job.set_stage("preparing")
+            binary = find_binary(self.root)
+            if not binary:
+                # First start: the miner has to be downloaded and verified
+                # before anything can run. That is the long part, and on a slow
+                # line it is minutes, so it reports bytes as they arrive.
+                self.job.set_stage("downloading")
+                try:
+                    res = install(self.root, progress=self._download_progress, stage=self._install_stage)
+                except Exception as exc:  # noqa: BLE001 - download, checksum or unpack
+                    self.job.fail({"en": "Could not download XMRig: %s. Check the connection and press Start again." % exc,
+                                   "ar": "مقدرتش أنزّل XMRig: %s. اتأكد من اتصال النت ودوس «تشغيل التعدين» تاني." % exc})
+                    return
+                binary = (res or {}).get("path") or find_binary(self.root)
+                if not binary:
+                    self.job.fail({"en": "The download finished but the miner binary is missing. Press Start again to reinstall it.",
+                                   "ar": "التنزيل خلص بس ملف المعدن مش موجود. دوس «تشغيل التعدين» تاني عشان يتسطّب من جديد."})
+                    return
+            self.job.set_stage("starting")
+            res = self.miner.start(binary, host, port, tls, wallet, worker, threads)
+            if not res.get("ok"):
+                self.job.fail(res.get("error") or {
+                    "en": "XMRig did not start.", "ar": "XMRig مشتغلش."})
+                return
+            self.job.set_stage("connecting")
+            self._wait_for_pool()
+        except Exception as exc:  # noqa: BLE001 - every failure must reach the panel
+            self.job.fail({"en": "Start failed: %s" % exc,
+                           "ar": "التشغيل فشل: %s" % exc})
+
+    def _wait_for_pool(self, timeout: float = 90.0) -> None:
+        """Watch the miner until it is connected, it dies, or the wait runs out."""
+        deadline = time.time() + timeout
+        api_ever = False
+        while time.time() < deadline and self.job.active:
+            st = self.miner.status()
+            if st.get("state") == "exited":
+                self.job.fail({"en": "XMRig stopped right after it started (%s). %s" % (
+                                   (st.get("error") or {}).get("en", ""), self._last_log_line()),
+                               "ar": "XMRig قفل بعد ما بدأ. %s %s" % (
+                                   (st.get("error") or {}).get("ar", ""), self._last_log_line())})
+                return
+            if st.get("api_ok"):
+                api_ever = True
+                if st.get("pool"):
+                    self.job.finish()
+                    return
+            time.sleep(0.5)
+        if not self.job.active:
+            return
+        if api_ever:
+            self.job.finish(note={"en": "The miner is running; the pool has not answered yet. It keeps retrying.",
+                                  "ar": "المعدن شغال، بس البول لسه مردّش. بيحاول تاني لوحده."})
+        else:
+            self.job.fail({"en": "XMRig is running but its API never answered, so the panel cannot read it. "
+                                 "See the log below.",
+                           "ar": "XMRig شغال بس الـ API مردّش، فاللوحة مش قادرة تقرا منه. شوف اللوج تحت."})
+
+    def _last_log_line(self) -> str:
+        tail = self.miner.log_tail(6).strip().splitlines()
+        return tail[-1].strip() if tail else ""
+
+    def begin_install(self) -> dict:
+        if self.job.active:
+            return {"ok": False, "error": {
+                "en": "A start or install is already in progress.",
+                "ar": "فيه تشغيل أو تسطيب شغال بالفعل."}}
+        self.job.begin("install")
+        self.install_state = {"running": True, "ok": None, "message": None}
+        self._job_thread = threading.Thread(target=self._run_install, daemon=True)
+        self._job_thread.start()
+        return {"ok": True, "job": self.job.as_dict()}
+
+    def _run_install(self) -> None:
+        try:
+            self.job.set_stage("downloading")
+            res = install(self.root, progress=self._download_progress, stage=self._install_stage)
+            self.install_state = {"running": False, "ok": True, "message": res}
+            self.job.finish(note={"en": "XMRig %s installed." % (res.get("version") or "?"),
+                                  "ar": "XMRig %s اتسطّب." % (res.get("version") or "?")})
+        except Exception as exc:  # noqa: BLE001
+            self.install_state = {"running": False, "ok": False,
+                                  "message": {"en": str(exc), "ar": "فشل التسطيب: %s" % exc}}
+            self.job.fail({"en": "Install failed: %s" % exc,
+                           "ar": "التسطيب فشل: %s" % exc})
 
     def stop_miner(self) -> dict:
+        self.job.cancel()
         st = self.miner.status()
         if st.get("shares", {}).get("total"):
             self.last_session = {"accepted": st["shares"]["accepted"],
@@ -324,6 +591,7 @@ class Panel:
         return res
 
     def do_install(self) -> dict:
+        """Install synchronously (kept for callers that want the result now)."""
         if self.install_state.get("running"):
             return {"ok": False, "error": {"en": "Install already running.", "ar": "التسطيب شغال بالفعل."}}
         self.install_state = {"running": True, "ok": None, "message": None}
@@ -468,11 +736,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/config":
                 res = self.panel.update_config(body)
             elif path == "/api/miner/start":
-                res = self.panel.start_miner(consent=bool(body.get("consent")))
+                res = self.panel.begin_start(consent=bool(body.get("consent")))
             elif path == "/api/miner/stop":
                 res = self.panel.stop_miner()
             elif path == "/api/install":
-                res = self.panel.do_install()
+                res = self.panel.begin_install()
             elif path == "/api/network/refresh":
                 res = {"ok": True, "network": self.panel.network.get(force=True)}
             else:
