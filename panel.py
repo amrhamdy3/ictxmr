@@ -84,7 +84,11 @@ def main() -> int:
     panel.start_background()
     web_dir = os.path.join(ROOT, "xmrpanel", "web")
     httpd = srv.make_server(panel, args.host, args.port, web_dir)
-    url = "http://%s:%d/?token=%s" % ("127.0.0.1" if args.host == "localhost" else args.host, args.port, panel.token)
+    shown_host = "127.0.0.1" if args.host == "localhost" else args.host
+    if ":" in shown_host:
+        # An IPv6 literal needs brackets in a URL, or the port reads as part of it.
+        shown_host = "[%s]" % shown_host
+    url = "http://%s:%d/?token=%s" % (shown_host, args.port, panel.token)
     binary = find_binary(ROOT)
     print("")
     print("  ICTXMR %s" % __version__)
