@@ -20,6 +20,8 @@ import time
 import urllib.request
 import zipfile
 
+from . import monero_addr
+
 RELEASE_API = "https://api.github.com/repos/xmrig/xmrig/releases/latest"
 # The GitHub API is rate limited for anonymous callers. When it refuses, fall
 # back to this pinned official release: the archive is still checked against
@@ -44,8 +46,34 @@ BIN_NAME = "xmrig.exe" if platform.system() == "Windows" else "xmrig"
 MAX_EXTRACT_BYTES = 200 * 1024 * 1024
 TRUSTED_DOWNLOAD_PREFIXES = (
     "https://github.com/xmrig/xmrig/releases/download/",
+    # github.com answers a release download with a redirect to one of these.
+    # release-assets is what it answers with today; objects is the older host
+    # and still serves some downloads, so both stay trusted.
     "https://objects.githubusercontent.com/",
+    "https://release-assets.githubusercontent.com/",
 )
+# Everything the installer may fetch, including the release listing that names
+# the files. The listing is read from the API; the files come from the release.
+TRUSTED_FETCH_PREFIXES = TRUSTED_DOWNLOAD_PREFIXES + ("https://api.github.com/",)
+
+
+def _trusted_fetch(url: str) -> bool:
+    return url.startswith(TRUSTED_FETCH_PREFIXES)
+
+
+class _TrustedRedirects(urllib.request.HTTPRedirectHandler):
+    """urlopen follows redirects by itself, so every hop is checked here: a
+    trusted-looking URL that redirects elsewhere would otherwise deliver bytes
+    the installer then trusts."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _trusted_fetch(newurl):
+            raise RuntimeError("refusing a redirect outside the official release: %s" % newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _opener():
+    return urllib.request.build_opener(_TrustedRedirects())
 
 
 def _within(base: str, target: str) -> bool:
@@ -121,8 +149,13 @@ def asset_candidates() -> list:
 def _http(url: str, timeout: float = 60, progress=None) -> bytes:
     """Fetch a URL. progress(done_bytes, total_bytes) is called as the body
     arrives, so a 12 MiB download on a slow line is not an unexplained pause."""
+    if not _trusted_fetch(url):
+        raise RuntimeError("refusing a download outside the official release: %s" % url)
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _opener().open(req, timeout=timeout) as resp:
+        final = resp.geturl()
+        if not _trusted_fetch(final):
+            raise RuntimeError("refusing a redirect outside the official release: %s" % final)
         if progress is None:
             return resp.read()
         try:
@@ -207,6 +240,11 @@ def install(root: str, progress=None, stage=None) -> dict:
     sums_url = names.get("SHA256SUMS")
     if not sums_url:
         raise RuntimeError("release has no SHA256SUMS; refusing to install unverified")
+    if not _trusted_fetch(sums_url):
+        # The sums come from the same listing as the archive. If that listing
+        # can point them anywhere, it can bless whatever archive it likes and
+        # the SHA-256 check proves nothing.
+        raise RuntimeError("refusing a checksum list outside the official release: %s" % sums_url)
     sums = _http(sums_url).decode("utf-8", "replace")
     expected = None
     for line in sums.splitlines():
@@ -252,6 +290,64 @@ def install(root: str, progress=None, stage=None) -> dict:
     except OSError:
         pass
     return result
+
+
+def _is_miner_name(name: str) -> bool:
+    """Is this the name of the miner's executable? The .exe suffix is ignored so
+    the same comparison works on every platform."""
+    base = os.path.basename(name.strip().strip('"').strip())
+    return os.path.splitext(base.lower())[0] == os.path.splitext(BIN_NAME.lower())[0]
+
+
+def _process_is_miner(pid: int) -> bool:
+    """Is this pid the miner, or just a pid that happens to be free now?
+
+    The pid file is a plain file in the app folder: anyone can write a pid into
+    it, and a pid from a panel that died can be handed to an unrelated process
+    by the operating system. A command line that merely mentions "xmrig" is
+    therefore not enough - the executable itself has to be the miner.
+    """
+    system = platform.system()
+    if system == "Windows":
+        try:
+            out = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid, "/FO", "CSV", "/NH"],
+                                 capture_output=True, timeout=15,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.SubprocessError):
+            return False
+        for line in (out.stdout or b"").decode("utf-8", "replace").splitlines():
+            first = line.split(",")[0]
+            if _is_miner_name(first):
+                return True
+        return False
+    if system == "Darwin":
+        # No /proc here; ps is the only way to ask what a pid is running.
+        try:
+            out = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)],
+                                 capture_output=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return _is_miner_name((out.stdout or b"").decode("utf-8", "replace"))
+    try:
+        with open("/proc/%d/cmdline" % pid, "rb") as fh:
+            cmdline = fh.read().decode("utf-8", "replace")
+    except OSError:
+        return False
+    return _is_miner_name(cmdline.split("\0")[0])
+
+
+def clamp_threads(value, ceiling=None) -> int:
+    """A whole number of threads between one and what the machine has.
+
+    The settings file is a JSON file anyone can edit, so neither end can be
+    assumed: "many" is not a number and 100000 would start 100000 threads.
+    """
+    top = max(1, int(ceiling or os.cpu_count() or 1))
+    try:
+        wanted = int(value)
+    except (TypeError, ValueError):
+        return 1
+    return max(1, min(top, wanted))
 
 
 def free_port() -> int:
@@ -313,20 +409,35 @@ class Miner:
             return {"ok": False, "error": {"en": "Miner is already running.", "ar": "المعدن شغال بالفعل."}}
         if not wallet:
             return {"ok": False, "error": {"en": "Wallet address is empty.", "ar": "عنوان المحفظة فاضي."}}
+        # The address becomes the pool username, and the panel reports whatever
+        # the pool says about it. An address that is not a mainnet address is
+        # refused here too, so the miner cannot be pointed at a black hole by
+        # anything that calls start() directly.
+        wallet_check = monero_addr.verify_address(wallet)
+        if not wallet_check["valid"]:
+            return {"ok": False, "error": {"en": wallet_check["reason_en"],
+                                           "ar": wallet_check["reason_ar"]}}
+        if wallet_check["network"] != "mainnet":
+            return {"ok": False, "error": {"en": "This is not a mainnet address.",
+                                           "ar": "ده مش عنوان الشبكة الرئيسية."}}
         check = self.verify_binary(binary)
         if not check.get("ok"):
             return check
         self.api_port = free_port()
         self.token = hashlib.sha256(os.urandom(32)).hexdigest()[:32]
         user = wallet + ("." + worker if worker else "")
+        try:
+            donate = max(0, min(100, int(donate_level)))
+        except (TypeError, ValueError):
+            donate = 1
         args = [binary,
                 "-o", "%s:%d" % (pool_host, pool_port),
                 "-u", user,
                 "-p", "x",
                 "-a", "rx/0",
                 "-k",
-                "-t", str(max(1, int(threads))),
-                "--donate-level", str(donate_level),
+                "-t", str(clamp_threads(threads)),
+                "--donate-level", str(donate),
                 "--http-host", "127.0.0.1",
                 "--http-port", str(self.api_port),
                 "--http-access-token", self.token,
@@ -335,7 +446,7 @@ class Miner:
                 "--print-time", "10"]
         if tls:
             args.append("--tls")
-        os.makedirs(os.path.dirname(self.log_path), exist_ok=True)
+        os.makedirs(os.path.dirname(os.path.abspath(self.log_path)), exist_ok=True)
         self._rotate_log()
         self.wallet = wallet
         creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -400,21 +511,28 @@ class Miner:
         except (OSError, ValueError):
             return None
         if platform.system() == "Windows":
+            # Clearing the pid file and leaving the process alone, which this
+            # used to do, leaves a miner hashing with nothing left to find it
+            # by. tasklist says whether the pid is the miner, taskkill stops it.
+            if not _process_is_miner(pid):
+                self._clear_pid()
+                return None
+            try:
+                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                               capture_output=True, timeout=20,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            except (OSError, subprocess.SubprocessError):
+                return None
             self._clear_pid()
-            return None
+            return {"killed_orphan_pid": pid}
         try:
             os.kill(pid, 0)
         except OSError:
             self._clear_pid()
             return None
         # Only kill a process we can see is this miner, never an arbitrary pid
-        # someone wrote into the pid file.
-        try:
-            with open("/proc/%d/cmdline" % pid, "rb") as fh:
-                cmdline = fh.read().decode("utf-8", "replace")
-        except OSError:
-            cmdline = ""
-        if BIN_NAME not in cmdline:
+        # someone wrote into the pid file or a pid the system reused.
+        if not _process_is_miner(pid):
             self._clear_pid()
             return None
         try:
