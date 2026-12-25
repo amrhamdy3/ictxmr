@@ -114,7 +114,7 @@ class NetworkClient:
 
     def _save_cache(self, data: dict) -> None:
         try:
-            os.makedirs(os.path.dirname(self.cache_path), exist_ok=True)
+            os.makedirs(os.path.dirname(os.path.abspath(self.cache_path)), exist_ok=True)
             tmp = self.cache_path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(data, fh)

@@ -18,7 +18,7 @@ from . import earnings as earn_mod
 from . import monero_addr
 from .config import POOL_PRESETS, Store, mask_wallet
 from .network import NetworkClient
-from .xmrig import Miner, binary_version, find_binary, install
+from .xmrig import Miner, binary_version, clamp_threads, find_binary, install
 
 SAMPLE_INTERVAL = 3.0
 AVG_WINDOW = 600.0
@@ -297,7 +297,9 @@ class Panel:
     def snapshot(self) -> dict:
         cfg = self.store.data
         rec = self.recommend
-        threads = int(cfg.get("threads") or rec["threads"])
+        # The store is a JSON file anyone can edit, so a hand-written thread
+        # count is clamped here too: int("many") used to fail the whole page.
+        threads = clamp_threads(cfg.get("threads") or rec["threads"], max(1, self.cpu.logical_cores))
         miner_state = self.miner.status()
         # Never wait on the public endpoints here: this runs on the browser's
         # polling thread, and a slow source used to freeze the whole page.
@@ -460,7 +462,8 @@ class Panel:
             return {"ok": False, "error": {
                 "en": "The pool address or port is not valid. Check them under Advanced settings.",
                 "ar": "عنوان البول أو البورت غير صالح. راجعهم في الإعدادات المتقدمة."}}
-        threads = int(cfg.get("threads") or self.recommend["threads"])
+        threads = clamp_threads(cfg.get("threads") or self.recommend["threads"],
+                                max(1, self.cpu.logical_cores))
         return {"ok": True, "args": (host, port, bool(pool.get("tls")), wallet,
                                       cfg.get("worker") or "", threads)}
 

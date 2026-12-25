@@ -48,13 +48,21 @@ class Store:
     def load(self) -> dict:
         try:
             with open(self.path, "r", encoding="utf-8") as fh:
-                self.data = _merge(DEFAULTS, json.load(fh))
+                loaded = json.load(fh)
+            if not isinstance(loaded, dict):
+                # A settings file that was hand-edited into a list or a number
+                # used to raise AttributeError out of _merge and take the whole
+                # panel down with it. Defaults are the right answer here.
+                raise ValueError("settings file does not hold a JSON object")
+            self.data = _merge(DEFAULTS, loaded)
         except (OSError, ValueError):
             self.data = copy.deepcopy(DEFAULTS)
         return self.data
 
     def save(self) -> None:
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        # dirname() of a bare filename is "", and makedirs("") raises, so the
+        # path is resolved first.
+        os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(self.data, fh, indent=2, ensure_ascii=False)

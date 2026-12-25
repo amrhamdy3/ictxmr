@@ -197,10 +197,9 @@ What this app does about it:
 ### Safety defaults
 - Threads = min(physical cores, L3 MiB / 2) minus one core on machines with 4+ cores. RandomX is bound by L3 cache, and
   hyperthreads do not help.
-- The miner is stopped when you close the panel. On Linux a leftover miner from a crashed session is killed on
-  the next start, and only after the panel confirms the pid belongs to XMRig. On macOS and Windows the pid file is
-  cleared but no process is killed, so check Activity Monitor (macOS) or Task Manager (Windows) for a stray `xmrig`
-  if a previous session ended badly.
+- The miner is stopped when you close the panel. A leftover miner from a crashed session is killed on the next
+  start on Linux, macOS and Windows, and only after the panel has confirmed the pid is really XMRig: it asks the
+  operating system what that process is running, and a command line that merely mentions `xmrig` is not enough.
 - The panel refuses to bind anything other than localhost.
 
 ### Troubleshooting
@@ -219,11 +218,12 @@ What this app does about it:
 ### Security: what is checked, and what is not
 
 What the app does:
-- **Miner binary trust chain.** XMRig is downloaded only from the official GitHub release. The archive's SHA-256 is checked
-  against the `SHA256SUMS` published in that same release, and the download URL must be inside that release. If GitHub's
-  API is rate limited, the build falls back to a pinned official version (v6.27.0) - the checksum check is identical.
-  Archives are unpacked by a guarded extractor that refuses absolute paths, `..` members, symlinks, hardlinks and
-  oversized payloads.
+- **Miner binary trust chain.** XMRig is downloaded only from the official GitHub release. Both the archive URL and the
+  `SHA256SUMS` URL must be inside that release, and every redirect is checked before the bytes are read, so a listing
+  cannot point the checksum file at a host that then blesses any archive it likes. The archive's SHA-256 is checked
+  against that `SHA256SUMS`. If GitHub's API is rate limited, the build falls back to a pinned official version
+  (v6.27.0) - the checksum check is identical. Archives are unpacked by a guarded extractor that refuses absolute
+  paths, `..` members, symlinks, hardlinks and oversized payloads.
 - **Nothing runs that the panel did not install.** At install time the panel records the binary's SHA-256. At every start it
   recomputes the hash and refuses to run if the file is missing from the record, was not installed by the panel, or has
   changed since. A binary sitting on `PATH` is never used.
@@ -233,13 +233,16 @@ What the app does:
   `X-Content-Type-Options: nosniff` and a strict CSP. The token is stripped from the address bar after load.
 - **Consent.** Mining never starts on its own. The first Start requires ticking a consent box; the panel records it. There is
   no autostart, no schedule, no hidden mode, and the miner stops when the panel closes. A leftover miner from a crashed
-  session is killed at the next start on Linux, and only after the panel confirms the pid belongs to XMRig;
-  on macOS and Windows the pid file is cleared but the process is not killed, as stated under Safety defaults.
+  session is killed at the next start on Linux, macOS and Windows, and only after the panel confirms the pid belongs to
+  XMRig by asking the operating system what that process is running.
 - **No secrets in the package.** No wallet address, seed phrase or key is in the repository; runtime state (`data/`,
   `bin/`) is gitignored. A regression test scans the tree and fails if any valid Monero address other than the documented
   test vector appears.
 
 What is not covered (known limits, please read):
+- **The address is checked, not proven.** The panel checks the base58 and the checksum, the network byte, and that the
+  two keys are not degenerate (a key no wallet can own). It does not prove that a well-formed address belongs to
+  anyone, and it cannot: that would take the blockchain.
 - **The wallet address is visible to other users on the same machine** while mining, because XMRig receives it on its
   command line. Use the panel on a single-user account or a machine you trust.
 - XMRig's local API token is also passed on the command line; XMRig's API runs in restricted (read-only) mode.

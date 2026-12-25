@@ -18,9 +18,9 @@ cd ictxmr
 Four files, all plain `unittest`, all offline:
 
 ```sh
-python3 tests/test_core.py        # 19 tests: address checksum, earnings maths, thread recommendation
-python3 tests/test_security.py    # 18 tests: archive safety, XMRig download trust chain, the local HTTP server
-python3 tests/test_regressions.py #  6 tests: defects that were found and fixed (see the bottom of this page)
+python3 tests/test_core.py        # 29 tests: address checksum and keys, settings file, earnings maths, threads
+python3 tests/test_security.py    # 31 tests: archive safety, XMRig download trust chain, orphan cleanup, the local HTTP server
+python3 tests/test_regressions.py # 15 tests: defects that were found and fixed (see the bottom of this page)
 python3 tests/test_packaging.py   # 14 tests: the package manifest, the content hash and the verifier
 ```
 
@@ -148,3 +148,33 @@ downloaded archive, and creates the GitHub Release with the archive and
   that node was retried against itself. Covered by `tests/test_regressions.py`.
 - CI used to commit the built ZIP and screenshots back into the repository on
   every push. It no longer does; see section 7.
+- The installer checked only the archive URL against the official release and
+  then fetched the `SHA256SUMS` URL from the same listing unexamined, and
+  `urlopen` followed redirects without looking at where it landed. A listing
+  that pointed the checksum file elsewhere could therefore bless any archive.
+  Both URLs are now checked and every redirect hop is checked. Covered by
+  `tests/test_security.py`.
+- `verify_address` accepted any 69 bytes with the right prefix and checksum,
+  including two all-zero keys, which no wallet can own. The eight small-order
+  key encodings are refused now. Covered by `tests/test_core.py`.
+- The base58 block decoder refused a value only above 2**(8*size), so exactly
+  2**64 in an 11-character block was accepted and truncated to eight zero
+  bytes: two different strings decoded to the same address. Covered by
+  `tests/test_core.py`.
+- The thread count had a floor and no ceiling, so a hand-edited settings file
+  could ask for 100000 threads, and a thread count that was not a number failed
+  the state call the page polls. It is clamped to the machine now. Covered by
+  `tests/test_security.py`.
+- Orphan cleanup cleared the pid file on Windows and on macOS without stopping
+  the miner, so a crashed session left XMRig hashing with nothing to find it
+  by, and the check on Linux was a substring match over the whole command
+  line, so a pid the system had reused could be killed. The panel now asks the
+  operating system what the process is running, on all three platforms.
+  Covered by `tests/test_security.py`.
+- A settings file holding a JSON array or a bare number raised
+  `AttributeError` out of `Store.load` and the panel would not start. It falls
+  back to the defaults now, and saving to a bare filename no longer fails on
+  `makedirs("")`. Covered by `tests/test_core.py`.
+- `Miner.start` used the wallet string as the pool username after checking only
+  that it was not empty, and passed donate-level straight to the command line.
+  Both are validated now. Covered by `tests/test_security.py`.

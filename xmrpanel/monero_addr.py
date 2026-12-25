@@ -3,6 +3,11 @@
 Only used locally to catch typos in a wallet address before any hashing is
 spent on it, and (in tests) to mint a throwaway address. Nothing here touches
 the network.
+
+The checksum proves the bytes were copied intact. It does not prove the two
+keys are keys, so the eight small-order encodings are refused as well: they are
+what an address built out of zeroed or otherwise degenerate keys carries, and
+no wallet can own one.
 """
 from __future__ import annotations
 
@@ -125,7 +130,7 @@ def _decode_block(text: str) -> bytes:
         if idx is None:
             raise ValueError("bad base58 character: %r" % ch)
         num = num * 58 + idx
-    if num > (1 << (8 * size)):
+    if num >= (1 << (8 * size)):
         raise ValueError("base58 block out of range")
     return _uint64_to_8be(num, size)
 
@@ -164,6 +169,34 @@ NETWORK_PREFIXES = {
     25: ("stagenet", "integrated"),
     36: ("stagenet", "subaddress"),
 }
+
+
+# The compressed encodings of the eight points of the Ed25519 torsion subgroup
+# (every point whose order divides eight). A real public key is a point of the
+# prime-order subgroup, so it is never one of these, and a key equal to one of
+# them cannot belong to a wallet: the all-zero key, for instance, is the point
+# of order four at y = 0. They were computed by taking the prime-order multiple
+# of a curve point and walking the eight multiples; each is eight times the
+# identity, which is what makes this list complete and cheap to check.
+SMALL_ORDER_KEYS = (
+    bytes.fromhex("0000000000000000000000000000000000000000000000000000000000000000"),
+    bytes.fromhex("0000000000000000000000000000000000000000000000000000000000000080"),
+    bytes.fromhex("0100000000000000000000000000000000000000000000000000000000000000"),
+    bytes.fromhex("26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05"),
+    bytes.fromhex("26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85"),
+    bytes.fromhex("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a"),
+    bytes.fromhex("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa"),
+    bytes.fromhex("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"),
+)
+# The field the y coordinate lives in. A canonical compressed key has y below
+# this; anything above it is a second spelling of a point, so it is refused too.
+_FIELD_P = 2 ** 255 - 19
+
+
+def _key_is_unusable(key: bytes) -> bool:
+    if key in SMALL_ORDER_KEYS:
+        return True
+    return (int.from_bytes(key, "little") & ((1 << 255) - 1)) >= _FIELD_P
 
 
 def encode_address(network_byte: int, spend_pub: bytes, view_pub: bytes) -> str:
@@ -219,6 +252,13 @@ def verify_address(address: str) -> dict:
                             "%d expected for a %s address." % (len(raw), expected_bytes, prefix_kind))
         res["reason_ar"] = "طول العنوان مش مناسب لنوعه (%d بايت)." % len(raw)
         return res
+    for key in (payload[1:33], payload[33:65]):
+        if _key_is_unusable(key):
+            res["reason_en"] = ("This address is well-formed, but one of its keys is not a key a "
+                                "wallet can own, so nothing could ever be mined to it.")
+            res["reason_ar"] = ("شكل العنوان سليم، لكن واحد من مفاتيحه مستحيل يكون مفتاح محفظة، "
+                                "فمفيش حاجة هتتعدّن عليه.")
+            return res
     res["kind"] = prefix_kind
     res["valid"] = True
     if res["network"] != "mainnet":
